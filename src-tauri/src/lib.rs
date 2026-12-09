@@ -1,0 +1,998 @@
+mod assistant;
+mod avatar;
+mod contacts;
+mod mail_html;
+mod mail_image;
+mod remote;
+pub mod store;
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use chrono::Utc;
+use lettre::Transport;
+use rusqlite::{params, Connection, OptionalExtension};
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use store::{Account, Attachment, Draft, Message, Result, DEMO, MAX_ATTACHMENT_BYTES};
+use tauri::{Manager, State};
+
+#[derive(Clone)]
+struct Mailbox {
+    path: PathBuf,
+    network: Arc<Mutex<()>>,
+}
+
+impl Mailbox {
+    fn open(&self) -> Result<Connection> {
+        let db = Connection::open(&self.path).map_err(store::db_error)?;
+        db.busy_timeout(Duration::from_secs(5))
+            .map_err(store::db_error)?;
+        db.pragma_update(None, "foreign_keys", "ON")
+            .map_err(store::db_error)?;
+        Ok(db)
+    }
+
+    async fn dispatch<T, F>(&self, serial: bool, operation: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
+        let mailbox = self.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _guard = if serial {
+                Some(
+                    mailbox
+                        .network
+                        .lock()
+                        .map_err(|_| "Mailbox worker is unavailable.")?,
+                )
+            } else {
+                None
+            };
+            operation(&mut mailbox.open()?)
+        })
+        .await
+        .map_err(|_| "Mailbox operation was interrupted.")?
+    }
+}
+
+#[tauri::command]
+async fn list_contacts(state: State<'_, Mailbox>, account: String) -> Result<contacts::Book> {
+    state
+        .dispatch(false, move |db| contacts::list(db, &account))
+        .await
+}
+
+#[tauri::command]
+async fn save_contact(
+    state: State<'_, Mailbox>,
+    account: String,
+    contact: contacts::Contact,
+    original: Option<String>,
+) -> Result<()> {
+    state
+        .dispatch(false, move |db| {
+            contacts::save(db, &account, contact, original.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn remove_contact(state: State<'_, Mailbox>, account: String, email: String) -> Result<()> {
+    state
+        .dispatch(false, move |db| contacts::remove(db, &account, &email))
+        .await
+}
+
+#[tauri::command]
+async fn set_auto_save_contacts(
+    state: State<'_, Mailbox>,
+    account: String,
+    enabled: bool,
+) -> Result<()> {
+    state
+        .dispatch(false, move |db| {
+            contacts::set_auto_save(db, &account, enabled)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn suggest_recipients(
+    state: State<'_, Mailbox>,
+    account: String,
+    query: String,
+    excluded: Vec<String>,
+) -> Result<Vec<contacts::Suggestion>> {
+    state
+        .dispatch(false, move |db| {
+            contacts::suggest(db, &account, &query, excluded)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn get_assistant_settings(
+    state: State<'_, Mailbox>,
+) -> Result<Option<assistant::ConnectionInfo>> {
+    state.dispatch(false, |db| assistant::info(db)).await
+}
+
+#[tauri::command]
+async fn get_codex_connection() -> Result<assistant::CodexConnection> {
+    tauri::async_runtime::spawn_blocking(assistant::codex_connection)
+        .await
+        .map_err(|_| "The Codex connection check was interrupted.")?
+}
+
+#[tauri::command]
+async fn save_assistant_settings(
+    state: State<'_, Mailbox>,
+    settings: assistant::Settings,
+    secret: String,
+) -> Result<()> {
+    state
+        .dispatch(false, move |db| assistant::save(db, settings, secret))
+        .await
+}
+
+#[tauri::command]
+async fn ask_mail_assistant(
+    state: State<'_, Mailbox>,
+    request: assistant::Request,
+) -> Result<assistant::Action> {
+    if matches!(request.mode, assistant::Mode::Answer) {
+        return Err("Approve a specific set of emails before sharing any mail.".into());
+    }
+    let settings = state
+        .dispatch(false, |db| assistant::active_settings(db))
+        .await?;
+    tauri::async_runtime::spawn_blocking(move || assistant::ask(settings, request))
+        .await
+        .map_err(|_| "The assistant request was interrupted.")?
+}
+
+#[tauri::command]
+async fn read_mail_assistant(
+    state: State<'_, Mailbox>,
+    account: String,
+    ids: Vec<String>,
+    scope: assistant::ApprovedScope,
+    prompt: String,
+) -> Result<assistant::Action> {
+    if ids.is_empty() || ids.len() > scope.limit() {
+        return Err("The approved mail scope is empty or too large.".into());
+    }
+    let (settings, messages) = state
+        .dispatch(false, move |db| {
+            let settings = assistant::active_settings(db)?;
+            let mut excerpts = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for id in ids {
+                let (message, _) = store::message_and_remote(db, &id)?;
+                if message.account != account
+                    || (scope.inbox_only() && message.folder != "inbox")
+                    || !seen.insert(id)
+                {
+                    return Err(
+                        "The mailbox changed before approval. Review the current selection.".into(),
+                    );
+                }
+                excerpts.push(scope.excerpt(message));
+            }
+            Ok((settings, excerpts))
+        })
+        .await?;
+    let request = assistant::Request {
+        prompt,
+        mode: assistant::Mode::Answer,
+        messages,
+    };
+    tauri::async_runtime::spawn_blocking(move || assistant::ask(settings, request))
+        .await
+        .map_err(|_| "The assistant request was interrupted.")?
+}
+
+fn move_selected(
+    db: &mut Connection,
+    account: &str,
+    selection: Vec<store::MoveSelection>,
+    operation: store::MoveDestination,
+) -> Result<store::MoveResult> {
+    if selection.is_empty() || selection.len() > 350 {
+        return Err("Select up to 350 messages to move.".into());
+    }
+    let destination = operation.folder();
+    let mut seen = std::collections::HashSet::new();
+    let mut local = Vec::new();
+    let mut remote = Vec::new();
+    for entry in selection {
+        if entry.folder == "drafts" || entry.folder == destination || !seen.insert(entry.id.clone())
+        {
+            return Err("Review the selected messages before moving them.".into());
+        }
+        let (message, origin) = store::message_and_remote(db, &entry.id)?;
+        if message.account != account || message.folder != entry.folder {
+            return Err("The mailbox changed. Review the current selection.".into());
+        }
+        if let Some(origin) = origin {
+            remote.push((entry.id, origin));
+        } else {
+            local.push(message);
+        }
+    }
+    let mut result = if remote.is_empty() {
+        store::MoveResult::default()
+    } else {
+        let account = store::get_account(db, account)?;
+        remote::move_batch(db, &account, &remote, destination)?
+    };
+    if result.warning.is_some() || local.is_empty() {
+        return Ok(result);
+    }
+    let update_local = || -> Result<Vec<String>> {
+        let tx = db.transaction().map_err(store::db_error)?;
+        for message in &mut local {
+            message.folder = destination.into();
+            store::update_message_fields(&tx, message)?;
+        }
+        tx.commit().map_err(store::db_error)?;
+        Ok(local.into_iter().map(|message| message.id).collect())
+    };
+    match update_local() {
+        Ok(ids) => result.moved.extend(ids),
+        Err(error) if result.moved.is_empty() => return Err(error),
+        Err(error) => result.warning = Some(error),
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+async fn move_selected_messages(
+    state: State<'_, Mailbox>,
+    account: String,
+    selection: Vec<store::MoveSelection>,
+    operation: store::MoveDestination,
+) -> Result<store::MoveResult> {
+    state
+        .dispatch(true, move |db| {
+            move_selected(db, &account, selection, operation)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn clear_assistant_inbox(
+    state: State<'_, Mailbox>,
+    account: String,
+    ids: Vec<String>,
+    operation: store::MoveDestination,
+) -> Result<usize> {
+    state
+        .dispatch(true, move |db| {
+            let selection = ids
+                .into_iter()
+                .map(|id| store::MoveSelection {
+                    id,
+                    folder: "inbox".into(),
+                })
+                .collect();
+            let result = move_selected(db, &account, selection, operation)?;
+            if let Some(warning) = result.warning {
+                return Err(warning);
+            }
+            Ok(result.moved.len())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn has_connected_account(state: State<'_, Mailbox>) -> Result<bool> {
+    state
+        .dispatch(false, |db| store::has_connected_account(db))
+        .await
+}
+
+#[tauri::command]
+async fn list_accounts(state: State<'_, Mailbox>) -> Result<Vec<Account>> {
+    state.dispatch(false, |db| store::accounts(db)).await
+}
+
+#[tauri::command]
+async fn list_messages(state: State<'_, Mailbox>, account: String) -> Result<Vec<Message>> {
+    state
+        .dispatch(false, move |db| store::list(db, &account))
+        .await
+}
+
+#[tauri::command]
+async fn list_avatars(state: State<'_, Mailbox>, account: String) -> Result<store::AvatarSnapshot> {
+    state
+        .dispatch(false, move |db| store::avatars(db, &account))
+        .await
+}
+
+#[tauri::command]
+async fn set_contact_photo(
+    state: State<'_, Mailbox>,
+    id: String,
+    content: Option<String>,
+) -> Result<()> {
+    state
+        .dispatch(true, move |db| {
+            let png = content
+                .map(|encoded| {
+                    let invalid =
+                        "Choose a PNG, JPEG, or WebP under 5 MB and up to 4096 pixels per side.";
+                    if encoded.len() > avatar::MAX_PHOTO_BYTES.div_ceil(3) * 4 {
+                        return Err(invalid);
+                    }
+                    let bytes = STANDARD.decode(encoded).map_err(|_| invalid)?;
+                    avatar::thumbnail(&bytes).ok_or(invalid)
+                })
+                .transpose()?;
+            store::set_contact_photo(db, &id, png.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn get_bimi_receiver(state: State<'_, Mailbox>, account: String) -> Result<Option<String>> {
+    state
+        .dispatch(false, move |db| store::bimi_receiver(db, &account))
+        .await
+}
+
+#[tauri::command]
+async fn set_bimi_receiver(
+    state: State<'_, Mailbox>,
+    account: String,
+    receiver: String,
+) -> Result<()> {
+    let receiver = if receiver.trim().is_empty() {
+        None
+    } else {
+        Some(
+            avatar::receiver_id(&receiver)
+                .ok_or("Enter the receiving server’s authentication service hostname.")?,
+        )
+    };
+    state
+        .dispatch(true, move |db| {
+            store::set_bimi_receiver(db, &account, receiver.as_deref())
+        })
+        .await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReaderHtml {
+    #[serde(flatten)]
+    formatted: mail_html::FormattedMail,
+    image_sender: Option<String>,
+    auto_load_images: bool,
+}
+
+#[tauri::command]
+async fn get_message_html(state: State<'_, Mailbox>, id: String) -> Result<Option<ReaderHtml>> {
+    state
+        .dispatch(false, move |db| {
+            if id == "field" {
+                return Ok(mail_html::sample().map(|formatted| ReaderHtml {
+                    formatted,
+                    image_sender: None,
+                    auto_load_images: false,
+                }));
+            }
+            let record = db
+                .query_row("SELECT body FROM message_html WHERE id=?1", [&id], |row| {
+                    row.get::<_, String>(0)
+                })
+                .optional()
+                .map_err(store::db_error)?;
+            let Some(record) = record else {
+                return Ok(None);
+            };
+            let formatted = mail_html::read_cached(record);
+            let source = store::image_sender(db, &id)?;
+            let allowed = source
+                .as_ref()
+                .map(|(account, sender)| store::sender_images_allowed(db, account, sender))
+                .transpose()?
+                .unwrap_or(false);
+            Ok(Some(ReaderHtml {
+                formatted,
+                image_sender: source.map(|(_, sender)| sender),
+                auto_load_images: allowed,
+            }))
+        })
+        .await
+}
+
+#[tauri::command]
+async fn set_sender_image_preference(
+    state: State<'_, Mailbox>,
+    id: String,
+    allowed: bool,
+) -> Result<()> {
+    state
+        .dispatch(true, move |db| {
+            let (account, sender) = store::image_sender(db, &id)?
+                .ok_or("This message has no sender address for an image preference.")?;
+            store::set_sender_images(db, &account, &sender, allowed)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn load_email_image(state: State<'_, Mailbox>, id: String, index: usize) -> Result<String> {
+    let url = state
+        .dispatch(false, move |db| {
+            let record = db
+                .query_row("SELECT body FROM message_html WHERE id=?1", [id], |row| {
+                    row.get::<_, String>(0)
+                })
+                .optional()
+                .map_err(store::db_error)?;
+            record
+                .and_then(|body| {
+                    mail_html::read_cached(body)
+                        .remote_images
+                        .into_iter()
+                        .nth(index)
+                })
+                .ok_or_else(|| "This image is unavailable.".to_owned())
+        })
+        .await?;
+    tauri::async_runtime::spawn_blocking(move || mail_image::download(&url))
+        .await
+        .map_err(|_| "The image request was interrupted.")?
+}
+
+#[tauri::command]
+fn open_email_link(url: String) -> Result<()> {
+    let url = mail_html::web_url(&url).ok_or("This message link isn’t a valid web address.")?;
+    tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
+        .map_err(|_| "Couldn’t open the link in your browser.".into())
+}
+
+#[tauri::command]
+async fn connect_account(
+    state: State<'_, Mailbox>,
+    mut account: Account,
+    password: String,
+) -> Result<()> {
+    remote::validate(&mut account, &password)?;
+    state
+        .dispatch(true, move |db| {
+            if store::accounts(db)?.iter().any(|existing| {
+                existing.id == account.id
+                    || (existing.email.eq_ignore_ascii_case(&account.email)
+                        && existing.imap_host.eq_ignore_ascii_case(&account.imap_host))
+            }) {
+                return Err("This mailbox is already connected.".into());
+            }
+            let mut session = remote::login(&account, &password)?;
+            session
+                .examine("INBOX")
+                .map_err(|_| "Couldn’t open the IMAP inbox.")?;
+            let _ = session.logout();
+            if !remote::smtp(&account, &password)?
+                .test_connection()
+                .unwrap_or(false)
+            {
+                return Err(
+                    "Couldn’t sign in to SMTP. Check the outgoing server, port, and credentials."
+                        .into(),
+                );
+            }
+            let entry = remote::key(&account.id)?;
+            entry
+                .set_password(&password)
+                .map_err(|_| "Couldn’t save the password to your system keychain.")?;
+            if let Err(error) = store::insert_account(db, &account) {
+                let _ = entry.delete_credential();
+                return Err(error);
+            }
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn remove_account(state: State<'_, Mailbox>, account: String) -> Result<()> {
+    state
+        .dispatch(true, move |db| {
+            store::get_account(db, &account)?;
+            match remote::key(&account)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(_) => {
+                    return Err("Couldn’t remove the password from your system keychain.".into())
+                }
+            }
+            let tx = db.transaction().map_err(store::db_error)?;
+            tx.execute("DELETE FROM messages WHERE account=?1", [&account])
+                .map_err(store::db_error)?;
+            tx.execute("DELETE FROM deliveries WHERE account=?1", [&account])
+                .map_err(store::db_error)?;
+            tx.execute("DELETE FROM accounts WHERE id=?1", [&account])
+                .map_err(store::db_error)?;
+            tx.commit().map_err(store::db_error)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn sync_account(state: State<'_, Mailbox>, account: String) -> Result<()> {
+    state
+        .dispatch(true, move |db| {
+            let account = store::get_account(db, &account)?;
+            remote::refresh(db, &account, &remote::unlock(&account.id)?)
+        })
+        .await
+}
+
+#[derive(serde::Serialize)]
+struct MessageFlags {
+    id: String,
+    unread: bool,
+    starred: bool,
+}
+
+#[tauri::command]
+async fn update_message(
+    state: State<'_, Mailbox>,
+    id: String,
+    action: String,
+) -> Result<Option<MessageFlags>> {
+    state
+        .dispatch(true, move |db| {
+            let (mut message, origin) = store::message_and_remote(db, &id)?;
+            let folder_change = matches!(action.as_str(), "archive" | "trash" | "inbox");
+            match action.as_str() {
+                "read" | "unread" | "star" => {}
+                "archive" | "trash" | "inbox" if message.folder != "drafts" || origin.is_some() => {
+                }
+                _ => return Err("This action isn’t available for this message.".into()),
+            }
+            if let Some(origin) = &origin {
+                let account = store::get_account(db, &message.account)?;
+                remote::update(db, &account, origin, &message, &action)?;
+                if folder_change {
+                    return Ok(None);
+                }
+            }
+            match action.as_str() {
+                "read" => message.unread = false,
+                "unread" => message.unread = true,
+                "star" => message.starred = !message.starred,
+                _ => message.folder = action,
+            }
+            store::update_message_fields(db, &message)?;
+            Ok((!folder_change).then_some(MessageFlags {
+                id,
+                unread: message.unread,
+                starred: message.starred,
+            }))
+        })
+        .await
+}
+
+#[tauri::command]
+async fn discard_draft(state: State<'_, Mailbox>, id: String) -> Result<()> {
+    state
+        .dispatch(true, move |db| {
+            let cached = store::cached(db, &id)?;
+            if cached.remote.is_some() || cached.message.folder != "drafts" {
+                return Err("This draft can’t be discarded locally.".into());
+            }
+            db.execute("DELETE FROM messages WHERE id=?1", [&id])
+                .map_err(store::db_error)?;
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn get_draft(state: State<'_, Mailbox>, id: String) -> Result<Draft> {
+    state.dispatch(false, move |db| store::draft(db, &id)).await
+}
+
+fn valid_header(value: &str, max_bytes: usize) -> bool {
+    value.len() <= max_bytes && !value.chars().any(char::is_control)
+}
+
+fn decode_files(draft: &Draft) -> Result<Vec<(String, Vec<u8>)>> {
+    let count = draft.files.len();
+    let encoded = draft
+        .files
+        .iter()
+        .try_fold(0usize, |total, file| total.checked_add(file.content.len()));
+    if count > 12 || encoded.is_none_or(|size| size > MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 + 48) {
+        return Err("Attach up to 12 files totaling 10 MB or less.".into());
+    }
+    let mut total = 0;
+    draft
+        .files
+        .iter()
+        .map(|file| {
+            if !valid_header(&file.name, 240) || file.name.is_empty() {
+                return Err("An attachment has an invalid filename.".into());
+            }
+            let bytes = STANDARD
+                .decode(&file.content)
+                .map_err(|_| "Couldn’t decode an attachment.")?;
+            total += bytes.len();
+            if total > MAX_ATTACHMENT_BYTES {
+                return Err("Attachments exceed 10 MB.".into());
+            }
+            Ok((file.name.clone(), bytes))
+        })
+        .collect()
+}
+
+fn validate_draft(draft: &mut Draft) -> Result<Vec<(String, Vec<u8>)>> {
+    if uuid::Uuid::parse_str(&draft.id).is_err()
+        || !valid_header(&draft.to, 8192)
+        || !valid_header(&draft.cc, 8192)
+        || !valid_header(&draft.bcc, 8192)
+        || !valid_header(&draft.subject, 2048)
+        || !valid_header(&draft.in_reply_to, 998)
+        || draft.body.len() > 2 * 1024 * 1024
+        || draft.html.len() > mail_html::MAX_HTML_BYTES
+    {
+        return Err("One or more fields are too long or contain invalid characters.".into());
+    }
+    if !draft.html.is_empty() {
+        draft.html = mail_html::clean_outgoing(&draft.html);
+    }
+    decode_files(draft)
+}
+
+fn draft_entry(
+    db: &Connection,
+    draft: &Draft,
+    files: &[(String, Vec<u8>)],
+) -> Result<(Message, Option<Account>)> {
+    let account = if draft.account == DEMO {
+        None
+    } else {
+        Some(store::get_account(db, &draft.account)?)
+    };
+    let (sender, address) = account
+        .as_ref()
+        .map(|item| (item.name.clone(), item.email.clone()))
+        .unwrap_or_else(|| ("Hana Mori".into(), "hana@example.com".into()));
+    Ok((
+        Message {
+            id: draft.id.clone(),
+            account: draft.account.clone(),
+            folder: "drafts".into(),
+            sender,
+            address,
+            subject: draft.subject.clone(),
+            body: draft.body.clone(),
+            to: draft.to.clone(),
+            cc: draft.cc.clone(),
+            bcc: draft.bcc.clone(),
+            recipient_names: Default::default(),
+            date: Utc::now().to_rfc3339(),
+            unread: false,
+            starred: false,
+            label: String::new(),
+            reply_to: String::new(),
+            message_id: String::new(),
+            html_version: mail_html::CACHE_VERSION,
+            in_reply_to: draft.in_reply_to.clone(),
+            attachments: files
+                .iter()
+                .map(|(name, bytes)| Attachment {
+                    name: name.clone(),
+                    size: bytes.len(),
+                })
+                .collect(),
+        },
+        account,
+    ))
+}
+
+#[tauri::command]
+async fn save_draft(state: State<'_, Mailbox>, mut draft: Draft) -> Result<()> {
+    state
+        .dispatch(true, move |db| {
+            let files = validate_draft(&mut draft)?;
+            let (message, _) = draft_entry(db, &draft, &files)?;
+            let tx = db.transaction().map_err(store::db_error)?;
+            store::write_draft(&tx, &draft, &message)?;
+            tx.commit().map_err(store::db_error)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn send_message(state: State<'_, Mailbox>, mut draft: Draft) -> Result<Option<String>> {
+    state.dispatch(true, move |db| {
+        let files = validate_draft(&mut draft)?;
+        let (mut message, account) = draft_entry(db, &draft, &files)?;
+        let email = remote::build_email(&draft, message.sender.clone(), &message.address, &files)?;
+        let raw = email.formatted();
+        let password = account.as_ref().map(|item| remote::unlock(&item.id)).transpose()?;
+        let transport = match (&account, &password) {
+            (Some(account), Some(password)) => Some(remote::smtp(account, password)?),
+            _ => None,
+        };
+        let delivery = db.query_row("SELECT state FROM deliveries WHERE id=?1", [&draft.id], |row| row.get::<_, String>(0))
+            .optional().map_err(store::db_error)?;
+        if delivery.is_some() {
+            return Err("A delivery was already attempted for this draft. Check Sent on your provider before sending another copy.".into());
+        }
+        let tx = db.transaction().map_err(store::db_error)?;
+        store::write_draft(&tx, &draft, &message)?;
+        tx.execute("INSERT INTO deliveries VALUES (?1, ?2, 'attempted')", params![draft.id, draft.account])
+            .map_err(store::db_error)?;
+        tx.commit().map_err(store::db_error)?;
+        if let Some(transport) = &transport {
+            if let Err(error) = transport.send(&email) {
+                if error.is_permanent() || error.is_transient() {
+                    db.execute("DELETE FROM deliveries WHERE id=?1", [&draft.id]).map_err(store::db_error)?;
+                    return Err("The outgoing server rejected the message. Your draft was saved.".into());
+                }
+                return Err("Delivery couldn’t be confirmed. Your draft was saved. Check your provider before sending another copy.".into());
+            }
+        }
+        message.folder = "sent".into();
+        message.message_id = format!("{}@mailo.local", draft.id);
+        let mut tx = db.transaction().map_err(store::db_error)?;
+        let raw_for_cache = (!files.is_empty()).then_some(raw.as_slice());
+        store::upsert(&tx, &message, None, raw_for_cache).map_err(store::db_error)?;
+        tx.execute("DELETE FROM drafts WHERE id=?1", [&draft.id]).map_err(store::db_error)?;
+        tx.execute("UPDATE deliveries SET state='accepted' WHERE id=?1", [&draft.id]).map_err(store::db_error)?;
+        let contacts_saved = (|| {
+            let savepoint = tx.savepoint().map_err(store::db_error)?;
+            contacts::record_sent(&savepoint, &draft)?;
+            savepoint.commit().map_err(store::db_error)
+        })().is_ok();
+        tx.commit().map_err(store::db_error)?;
+        if let (Some(account), Some(password)) = (&account, &password) {
+            if remote::sent_copy(account, password, &raw, &message.message_id).is_err() {
+                return Ok(Some(if contacts_saved {
+                    "Message sent. The Sent copy is available on this device.".into()
+                } else {
+                    "Message sent. The Sent copy is local, and contacts couldn’t be saved.".into()
+                }));
+            }
+        }
+        Ok((!contacts_saved).then(|| "Message sent. Recipients couldn’t be saved to Contacts.".into()))
+    }).await
+}
+
+fn safe_name(name: &str) -> String {
+    let mut value: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || matches!(ch, '.' | '-' | '_' | ' ') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    value = value.trim_matches(['.', ' ']).to_owned();
+    if value.is_empty() {
+        "attachment".into()
+    } else {
+        value
+    }
+}
+
+fn save_download(directory: &Path, name: &str, bytes: &[u8]) -> Result<String> {
+    std::fs::create_dir_all(directory).map_err(|_| "Couldn’t open the Downloads folder.")?;
+    let name = safe_name(name);
+    let path = Path::new(&name);
+    let stem = path
+        .file_stem()
+        .and_then(|part| part.to_str())
+        .unwrap_or("attachment");
+    let extension = path
+        .extension()
+        .and_then(|part| part.to_str())
+        .map(|part| format!(".{part}"))
+        .unwrap_or_default();
+    for index in 0..100 {
+        let filename = if index == 0 {
+            name.clone()
+        } else {
+            format!("{stem} ({index}){extension}")
+        };
+        let output = directory.join(&filename);
+        match OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&output)
+        {
+            Ok(mut file) => {
+                if file.write_all(bytes).is_err() {
+                    drop(file);
+                    let _ = std::fs::remove_file(output);
+                    return Err("Couldn’t save the attachment.".into());
+                }
+                return Ok(filename);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(_) => return Err("Couldn’t save the attachment in Downloads.".into()),
+        }
+    }
+    Err("Too many downloads already use this filename.".into())
+}
+
+#[tauri::command]
+async fn download_attachment(
+    app: tauri::AppHandle,
+    state: State<'_, Mailbox>,
+    id: String,
+    index: usize,
+) -> Result<String> {
+    let download = app
+        .path()
+        .download_dir()
+        .map_err(|_| "Couldn’t locate your Downloads folder.")?;
+    state
+        .dispatch(false, move |db| {
+            let cached = store::cached(db, &id)?;
+            let attachment = cached
+                .message
+                .attachments
+                .get(index)
+                .ok_or("Attachment is unavailable.")?;
+            let contents = if cached.message.id == "garden" && index == 0 {
+                include_bytes!("../../src/assets/courtyard.jpg").to_vec()
+            } else if cached.message.folder == "drafts" && cached.remote.is_none() {
+                let draft = store::draft(db, &id)?;
+                let files = decode_files(&draft)?;
+                files
+                    .into_iter()
+                    .nth(index)
+                    .map(|(_, bytes)| bytes)
+                    .ok_or("Attachment is unavailable.")?
+            } else {
+                cached
+                    .raw
+                    .as_deref()
+                    .and_then(|raw| remote::attachment(raw, index))
+                    .ok_or("The attachment isn’t available in the local mailbox.")?
+            };
+            save_download(&download, &attachment.name, &contents)
+        })
+        .await
+}
+
+fn prepare_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(path)
+    }
+}
+
+fn prepare_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let directory = app.path().app_data_dir()?;
+            prepare_directory(&directory)?;
+            let path = directory.join("mailo.sqlite3");
+            match prepare_file(&path) {
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+            let mut db = Connection::open(&path)?;
+            store::initialize(&mut db)?;
+            app.manage(Mailbox {
+                path,
+                network: Arc::new(Mutex::new(())),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_accounts,
+            list_contacts,
+            save_contact,
+            remove_contact,
+            set_auto_save_contacts,
+            suggest_recipients,
+            get_assistant_settings,
+            get_codex_connection,
+            save_assistant_settings,
+            ask_mail_assistant,
+            read_mail_assistant,
+            clear_assistant_inbox,
+            move_selected_messages,
+            has_connected_account,
+            list_messages,
+            list_avatars,
+            set_contact_photo,
+            get_bimi_receiver,
+            set_bimi_receiver,
+            get_message_html,
+            set_sender_image_preference,
+            load_email_image,
+            open_email_link,
+            connect_account,
+            remove_account,
+            sync_account,
+            update_message,
+            discard_draft,
+            get_draft,
+            save_draft,
+            send_message,
+            download_attachment,
+        ])
+        .run(tauri::generate_context!())
+        .expect("start Sumi");
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+    use store::{MoveDestination, MoveSelection};
+
+    #[test]
+    fn validates_the_entire_selection_before_moving_only_requested_local_messages() {
+        let mut db = Connection::open_in_memory().unwrap();
+        store::initialize(&mut db).unwrap();
+        let request = |id: &str, folder: &str| MoveSelection {
+            id: id.into(),
+            folder: folder.into(),
+        };
+        let inbox = store::list(&db, DEMO)
+            .unwrap()
+            .into_iter()
+            .filter(|message| message.folder == "inbox")
+            .collect::<Vec<_>>();
+        let first = &inbox[0].id;
+        let second = &inbox[1].id;
+        let third = &inbox[2].id;
+        let stale = vec![request(first, "inbox"), request(second, "sent")];
+        assert!(move_selected(&mut db, DEMO, stale, MoveDestination::Trash).is_err());
+        assert_eq!(
+            store::message_and_remote(&db, first).unwrap().0.folder,
+            "inbox"
+        );
+        let selection = vec![request(first, "inbox"), request(second, "inbox")];
+        let result = move_selected(&mut db, DEMO, selection, MoveDestination::Archive).unwrap();
+        assert_eq!(result.moved, [first.clone(), second.clone()]);
+        assert_eq!(
+            store::message_and_remote(&db, first).unwrap().0.folder,
+            "archive"
+        );
+        assert_eq!(
+            store::message_and_remote(&db, second).unwrap().0.folder,
+            "archive"
+        );
+        assert_eq!(
+            store::message_and_remote(&db, third).unwrap().0.folder,
+            "inbox"
+        );
+    }
+}

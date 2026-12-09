@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-density="balanced">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141311">
+  <title>Sumi</title>
+  <link rel="icon" href="assets/sumi.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="window-chrome" aria-label="Sumi window" data-tauri-drag-region>
+    <div class="window-leading" data-tauri-drag-region>
+      <button class="icon-button reveal-sidebar" data-action="show-sidebar" data-icon="panel" title="Show sidebar" aria-label="Show sidebar" aria-controls="sidebar" aria-expanded="false"></button>
+    </div>
+    <span class="window-caption" data-tauri-drag-region>Sumi</span>
+    <div class="window-controls" aria-label="Window controls">
+      <button type="button" class="window-button" data-window-action="minimize" data-icon="windowMinimize" aria-label="Minimize window" title="Minimize window" disabled></button>
+      <button type="button" class="window-button" data-window-action="toggleMaximize" data-icon="windowMaximize" aria-label="Maximize window" title="Maximize window" disabled></button>
+      <button type="button" class="window-button window-close" data-window-action="close" data-icon="close" aria-label="Close window" title="Close window" disabled></button>
+    </div>
+  </header>
+  <div class="workspace" id="workspace" data-sidebar="collapsed">
+    <aside class="sidebar" id="sidebar" aria-label="Mailboxes">
+      <div class="brand"><img src="assets/sumi.png" alt="" width="34" height="34"><span>sumi<span class="brand-period">.</span></span><button class="icon-button sidebar-toggle" data-action="navigation" data-icon="panel" aria-label="Expand sidebar" aria-controls="sidebar" aria-expanded="false" title="Expand sidebar"></button></div>
+      <button class="primary compose-button" data-action="compose" aria-label="New message" title="New message"><span data-icon="compose"></span><span class="sidebar-text">New message</span></button>
+      <nav id="folders" aria-label="Folders"></nav>
+      <nav id="labels" aria-label="Labels"></nav>
+      <div class="sidebar-bottom">
+        <button class="nav-button" data-action="contacts" aria-label="Contacts" title="Contacts"><span data-icon="contacts"></span><span class="sidebar-text">Contacts</span></button>
+        <button class="nav-button" data-action="shortcuts" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><span data-icon="keyboard"></span><span class="sidebar-text">Keyboard shortcuts</span></button>
+        <button class="nav-button settings-button" data-action="settings" aria-label="Settings" title="Settings"><span data-icon="settings"></span><span class="sidebar-text">Settings</span></button>
+        <button class="profile" id="profile" data-action="settings" aria-label="Mailbox settings" title="Mailbox settings">
+          <span class="avatar profile-avatar" id="profile-avatar">H</span>
+          <span class="profile-details"><strong id="profile-name">Hana Mori</strong><small id="profile-email">Sample mailbox</small></span>
+          <span data-icon="chevrons"></span>
+        </button>
+      </div>
+    </aside>
+    <section class="list-pane" aria-labelledby="mailbox-title">
+      <header class="list-header">
+        <div class="list-heading">
+          <h1 id="mailbox-title">Inbox</h1><span class="mail-count" id="mail-count" hidden></span>
+          <div class="list-tools">
+            <button class="icon-button" data-action="sync" data-icon="refresh" title="Refresh mail" aria-label="Refresh mail"></button>
+            <button class="icon-button sort" data-action="sort" data-icon="sort" aria-label="Show oldest first" title="Show oldest first"></button>
+            <button type="button" class="icon-button" id="toggle-selection" data-action="toggle-selection" data-icon="selectMessages"
+              aria-label="Select messages" title="Select messages" aria-pressed="false"></button>
+          </div>
+        </div>
+        <div class="mailbox-tools">
+          <label class="search"><span data-icon="search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search mail" aria-label="Search mail" autocomplete="off"></label>
+        </div>
+        <div class="filters" id="message-filters" aria-label="Filter messages"><button data-action="all" aria-pressed="true">All mail</button><button data-action="unread-filter" aria-pressed="false">Unread</button></div>
+        <div id="bulk-actions" class="bulk-actions" role="group" aria-label="Selected message actions" hidden>
+          <button type="button" class="icon-button" data-action="select-visible" data-icon="selectMessages" aria-label="Select all visible messages" title="Select all visible messages" aria-pressed="false"></button>
+          <span id="selection-count" role="status">0 selected</span>
+          <button type="button" class="bulk-button" data-action="bulk-archive"><span data-icon="archive"></span>Archive</button>
+          <button type="button" class="bulk-button" data-action="bulk-trash"><span data-icon="trash"></span>Trash</button>
+        </div>
+      </header>
+      <div class="message-list" id="message-list"></div>
+      <footer class="list-footer" id="list-footer"></footer>
+    </section>
+    <main class="reader" aria-label="Message reader">
+      <div id="reader-toolbar" class="reader-toolbar"></div>
+      <div id="reader-scroll" class="reader-scroll"><div id="reader-content"></div></div>
+    </main>
+  </div>
+  <div id="message-menu" class="message-menu" popover role="menu" aria-label="Message actions"></div>
+  <button type="button" class="icon-button assistant-toggle" id="assistant-toggle" popovertarget="assistant-chat"
+    aria-label="Open mail assistant" aria-expanded="false" title="Mail assistant" data-icon="chat"></button>
+  <dialog id="assistant-chat" popover="manual" aria-labelledby="assistant-title">
+    <header class="dialog-header"><h1 id="assistant-title">Mail assistant</h1>
+      <button type="button" class="icon-button" popovertarget="assistant-chat" popovertargetaction="hide" aria-label="Close assistant" data-icon="close"></button>
+    </header>
+    <div id="assistant-timeline" role="log" aria-label="Assistant conversation"></div>
+    <form id="assistant-form">
+      <label class="assistant-scope">Mail access
+        <select id="assistant-scope">
+          <option value="auto">Ask before reading</option><option value="selected">Open message</option>
+          <option value="recent">Recent inbox</option><option value="all">All locally cached mail</option>
+        </select>
+      </label>
+      <div class="assistant-input">
+        <input id="assistant-prompt" aria-label="Ask the mail assistant" placeholder="Ask or draft an email…" maxlength="2000" autofocus required>
+        <button type="submit" class="icon-button" id="assistant-send" aria-label="Send prompt" title="Send prompt" data-icon="send"></button>
+      </div>
+      <p class="form-status" id="assistant-status" role="status"></p>
+    </form>
+  </dialog>
+  <dialog id="composer" aria-labelledby="compose-title">
+    <form id="compose-form" class="dialog-form">
+      <header class="dialog-header"><h1 id="compose-title">New message</h1><button class="icon-button" type="button" data-action="save-close" data-icon="close" aria-label="Save draft and close"></button></header>
+      <div class="field-line recipient-line">
+        <label for="compose-to">To</label>
+        <input id="compose-to" name="to" autocomplete="off" spellcheck="false" maxlength="8192" role="combobox"
+          aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions-to" autofocus>
+        <div id="suggestions-to" class="recipient-options" role="listbox" aria-label="To suggestions" hidden></div>
+      </div>
+      <div class="field-line recipient-line">
+        <label for="compose-cc">Cc</label>
+        <input id="compose-cc" name="cc" autocomplete="off" spellcheck="false" maxlength="8192" role="combobox"
+          aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions-cc">
+        <div id="suggestions-cc" class="recipient-options" role="listbox" aria-label="Cc suggestions" hidden></div>
+      </div>
+      <div class="field-line recipient-line">
+        <label for="compose-bcc">Bcc</label>
+        <input id="compose-bcc" name="bcc" autocomplete="off" spellcheck="false" maxlength="8192" role="combobox"
+          aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions-bcc">
+        <div id="suggestions-bcc" class="recipient-options" role="listbox" aria-label="Bcc suggestions" hidden></div>
+      </div>
+      <label class="field-line"><span>Subject</span><input name="subject" maxlength="998"></label>
+      <div class="compose-editor">
+        <div class="compose-format" id="compose-format" role="group" aria-label="Message formatting">
+          <select aria-label="Font" data-format="fontName">
+            <option value="">Font</option><option>Arial</option><option>Georgia</option><option>Verdana</option>
+            <option>Times New Roman</option><option>Courier New</option>
+          </select>
+          <select aria-label="Font size" data-format="fontSize">
+            <option value="">Size</option><option value="1">10 px</option><option value="2">13 px</option>
+            <option value="3">16 px</option><option value="4">18 px</option><option value="5">24 px</option>
+            <option value="6">32 px</option><option value="7">48 px</option>
+          </select>
+          <span class="tool-separator" aria-hidden="true"></span>
+          <button type="button" class="icon-button" data-format="bold" aria-label="Bold" title="Bold" aria-pressed="false"><b aria-hidden="true">B</b></button>
+          <button type="button" class="icon-button" data-format="italic" aria-label="Italic" title="Italic" aria-pressed="false"><i aria-hidden="true">I</i></button>
+          <button type="button" class="icon-button" data-format="underline" aria-label="Underline" title="Underline" aria-pressed="false"><u aria-hidden="true">U</u></button>
+          <span class="tool-separator" aria-hidden="true"></span>
+          <button type="button" class="icon-button" data-format="insertUnorderedList" aria-label="Bulleted list" title="Bulleted list" aria-pressed="false" data-icon="bullets"></button>
+          <button type="button" class="icon-button" data-format="insertOrderedList" aria-label="Numbered list" title="Numbered list" aria-pressed="false" data-icon="numbered"></button>
+          <button type="button" class="icon-button" data-format="link" aria-label="Insert link" title="Insert link" data-icon="link"></button>
+          <button type="button" class="compose-ai-trigger" id="compose-ai-trigger" popovertarget="compose-ai" aria-label="Draft with AI" title="Draft with AI">
+            <span data-icon="sparkle" aria-hidden="true"></span><span>Draft with AI</span>
+          </button>
+        </div>
+        <div id="compose-body" class="compose-body" contenteditable="true" role="textbox" aria-label="Message" aria-multiline="true"
+          aria-placeholder="Write your message…" data-placeholder="Write your message…" spellcheck="true"></div>
+      </div>
+      <section id="compose-ai" class="compose-ai" popover role="dialog" aria-labelledby="compose-ai-title">
+        <header class="compose-ai-head">
+          <h2 id="compose-ai-title">Draft with AI</h2>
+          <button type="button" class="icon-button" popovertarget="compose-ai" popovertargetaction="hide" aria-label="Close AI drafting" data-icon="close"></button>
+        </header>
+        <textarea id="compose-ai-prompt" aria-label="Draft instructions" placeholder="What should the email say?" rows="2" maxlength="2400" autofocus></textarea>
+        <div class="compose-ai-actions">
+          <p id="compose-ai-status" role="status"></p>
+          <button type="button" class="primary" id="compose-ai-generate">Generate</button>
+        </div>
+        <div id="compose-ai-proposal" hidden>
+          <p id="compose-ai-preview"></p>
+          <div class="compose-ai-actions"><button type="button" class="button" id="compose-ai-insert">Insert draft</button></div>
+        </div>
+      </section>
+      <div id="compose-attachments" class="compose-attachments"></div>
+      <p class="form-status" id="compose-status" role="status"></p>
+      <footer class="dialog-footer">
+        <label class="button attach-control"><span data-icon="paperclip"></span> Attach <input id="file-input" type="file" multiple aria-label="Attach files"></label>
+        <button class="button" type="button" data-action="save-close">Save draft</button>
+        <button class="primary" type="submit"><span data-icon="send"></span> Send</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="compose-link" aria-labelledby="compose-link-title">
+    <form method="dialog" class="dialog-form">
+      <header class="dialog-header"><h1 id="compose-link-title">Insert link</h1></header>
+      <label class="field-line"><span>URL</span><input type="url" name="url" placeholder="https://example.com" required autofocus></label>
+      <footer class="dialog-footer">
+        <button type="submit" class="button" value="cancel" formnovalidate>Cancel</button>
+        <button type="submit" class="primary" value="insert">Insert link</button>
+      </footer>
+    </form>
+  </dialog>
+  <input type="file" id="contact-photo-file" accept="image/png,image/jpeg,image/webp" hidden>
+  <dialog id="contacts" aria-labelledby="contacts-title">
+    <div class="dialog-form">
+      <header class="dialog-header">
+        <h1 id="contacts-title">Contacts</h1>
+        <button type="button" class="icon-button" id="contacts-close" data-icon="close" aria-label="Close contacts"></button>
+      </header>
+      <div class="contacts-content">
+        <div class="contacts-tools">
+          <input type="search" id="contacts-search" aria-label="Search contacts" placeholder="Search contacts" autofocus>
+          <button type="button" class="button" id="contact-add"><span data-icon="plus"></span> Add contact</button>
+        </div>
+        <form id="contact-form" hidden>
+          <label>Name <input name="name" autocomplete="off" maxlength="200"></label>
+          <label>Email <input type="email" name="email" autocomplete="off" maxlength="400" required></label>
+          <div class="contact-actions">
+            <button type="button" class="button" id="contact-remove">Remove</button>
+            <button type="button" class="button" id="contact-cancel">Cancel</button>
+            <button type="submit" class="primary">Save contact</button>
+          </div>
+        </form>
+        <p id="contacts-status" role="status"></p>
+        <p id="contacts-empty"></p>
+        <ul id="contacts-list" aria-label="Saved contacts"></ul>
+        <label class="contacts-preference">
+          <input type="checkbox" id="contacts-auto-save" aria-describedby="contacts-auto-save-detail">
+          <span>Automatically save recipients<small id="contacts-auto-save-detail">Add To, Cc and Bcc addresses after sending from Sumi.</small></span>
+        </label>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="dialog-form">
+      <header class="dialog-header"><h1 id="settings-title">Settings</h1><button class="icon-button" data-action="close-settings" data-icon="close" aria-label="Close settings"></button></header>
+      <div class="settings-content">
+        <h2>Mailboxes</h2><div id="accounts"></div>
+        <button class="button add-account-button" data-action="add-account"><span data-icon="plus"></span> Add an email account</button>
+        <h2>Appearance</h2>
+        <div class="appearance"><label for="theme">Theme</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></div>
+        <div class="appearance"><label for="density">Density</label><select id="density"><option value="roomy">Roomy</option><option value="balanced">Balanced</option><option value="compact">Compact</option></select></div>
+        <div class="appearance"><label for="sidebar-mode">Sidebar</label><select id="sidebar-mode"><option value="expanded">Expanded</option><option value="collapsed">Icons only</option><option value="hidden">Hidden</option></select></div>
+        <div class="appearance"><label for="email-format">Email format</label><select id="email-format"><option value="html">Formatted HTML</option><option value="text">Plain text</option></select></div>
+        <div class="appearance"><label for="message-width">Message width</label><select id="message-width"><option value="centered">Centered</option><option value="full">Full width</option></select></div>
+        <form id="ai-settings">
+          <h2>Assistant</h2>
+          <div class="appearance"><label for="ai-provider">Provider</label>
+            <select id="ai-provider" name="provider"><option value="codex">Codex CLI</option><option value="openai">OpenAI API</option><option value="claude">Claude CLI</option></select>
+          </div>
+          <div class="appearance"><label for="ai-model">Model</label><select id="ai-model" name="model"><option value="">Provider default</option></select></div>
+          <div class="appearance" id="ai-key-row" hidden><label id="ai-key-label" for="ai-key">API key</label><input id="ai-key" name="secret" type="password" maxlength="512" autocomplete="off"></div>
+          <div id="ai-codex-connection" hidden>
+            <p id="ai-codex-status" role="status"></p>
+            <button type="button" class="button" id="ai-codex-refresh">Check connection</button>
+          </div>
+          <p id="ai-provider-help"></p>
+          <button type="submit" class="button" id="ai-settings-save">Save provider</button>
+          <p id="ai-settings-status" role="status"></p>
+        </form>
+        <form id="bimi-settings" hidden>
+          <h2>Inbox brand logos</h2>
+          <label for="bimi-receiver">Receiving server’s authentication service hostname</label>
+          <p id="bimi-help">Your mail provider must deliver verified BIMI logos over IMAP. Enter the authentication service hostname supplied by your mail administrator for a server that validates BIMI and strips incoming BIMI and matching authentication headers. If your provider doesn’t supply logos, you can choose a local contact photo from the message’s three-dot menu.</p>
+          <div class="bimi-input">
+            <input id="bimi-receiver" type="text" maxlength="253" aria-describedby="bimi-help" spellcheck="false" autocomplete="off">
+            <button type="submit" class="button" id="save-bimi">Save</button>
+          </div>
+          <p id="bimi-status" role="status"></p>
+        </form>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="account-setup" class="setup" aria-labelledby="setup-welcome-title">
+    <div class="setup-layout">
+      <div class="setup-photo" aria-hidden="true"><img src="assets/courtyard.jpg" alt="" width="1100" height="733"></div>
+      <div class="setup-main">
+        <header class="setup-top">
+          <div class="setup-brand"><img src="assets/sumi.png" alt="" width="30" height="30"><span>sumi<span class="brand-period">.</span></span></div>
+          <button type="button" class="icon-button setup-close" data-setup-action="close" data-icon="close" aria-label="Close setup"></button>
+        </header>
+        <section class="setup-page setup-welcome" data-setup-page="welcome">
+          <h1 id="setup-welcome-title" tabindex="-1">A quieter<br>inbox.</h1>
+          <p>Bring your email into a calm space for reading, writing, and getting on with your day.</p>
+          <div class="setup-welcome-actions">
+            <button type="button" class="primary" data-setup-action="start" autofocus>Connect an account <span data-icon="right"></span></button>
+            <button type="button" class="setup-link" data-setup-action="close">Explore the sample inbox</button>
+          </div>
+        </section>
+        <section class="setup-page" data-setup-page="identity" hidden>
+          <ol class="setup-steps" aria-label="Setup progress"><li aria-current="step">Email</li><li>Connection</li></ol>
+          <h1 id="setup-identity-title" tabindex="-1">Add your email</h1>
+          <p>Enter the address you want to use in Sumi.</p>
+          <form id="setup-identity-form" method="post" aria-labelledby="setup-identity-title">
+            <div class="setup-field">
+              <label for="setup-email">Email address</label>
+              <input id="setup-email" name="email" type="email" maxlength="320" placeholder="you@example.com" autocomplete="email" autocapitalize="none" spellcheck="false" enterkeyhint="next" required>
+            </div>
+            <div class="setup-actions">
+              <button type="button" class="setup-link" data-setup-action="back">Back</button>
+              <button type="submit" class="primary">Continue <span data-icon="right"></span></button>
+            </div>
+          </form>
+        </section>
+        <section class="setup-page" data-setup-page="connection" hidden>
+          <ol class="setup-steps" aria-label="Setup progress"><li>Email</li><li aria-current="step">Connection</li></ol>
+          <h1 id="setup-connection-title" tabindex="-1">Connect your mailbox</h1>
+          <div class="setup-identity"><span data-icon="mail" aria-hidden="true"></span><span id="setup-address"></span><button type="button" class="setup-link" data-setup-action="edit-email">Edit</button></div>
+          <div id="setup-unsupported" class="setup-unsupported" hidden>
+            <p>Outlook requires Microsoft sign-in. Sumi currently supports accounts that use an email password or an app password.</p>
+            <button class="button" type="button" data-setup-action="edit-email">Use another address</button>
+          </div>
+          <form id="setup-connection-form" method="post" aria-labelledby="setup-connection-title">
+            <div class="setup-field">
+              <label for="setup-name">Your name <span>Optional</span></label>
+              <input id="setup-name" name="name" autocomplete="name" maxlength="120">
+            </div>
+            <div class="setup-field">
+              <label for="setup-password">Password</label>
+              <div class="setup-password">
+                <input id="setup-password" name="password" type="password" autocomplete="current-password" maxlength="4096" aria-describedby="setup-password-help" required>
+                <button type="button" class="icon-button" data-setup-action="reveal" data-icon="eye" aria-label="Show password" aria-pressed="false"></button>
+              </div>
+              <small id="setup-password-help"></small>
+            </div>
+            <div class="setup-servers">
+              <button type="button" class="setup-disclosure" data-setup-action="servers" aria-controls="setup-server-fields" aria-expanded="false">
+                <span data-icon="settings" aria-hidden="true"></span><span id="setup-server-label">Server settings</span><span data-icon="down" aria-hidden="true"></span>
+              </button>
+              <div id="setup-server-fields" hidden>
+                <fieldset class="setup-server-group">
+                  <legend>Incoming · IMAP</legend>
+                  <div class="setup-field"><label for="setup-imap-host">Hostname</label><input id="setup-imap-host" name="imapHost" placeholder="imap.example.com" maxlength="253" autocapitalize="none" spellcheck="false" required></div>
+                  <div class="setup-field"><label for="setup-imap-port">TLS port</label><input id="setup-imap-port" name="imapPort" type="number" min="1" max="65535" required></div>
+                  <div class="setup-field setup-wide"><label for="setup-imap-user">IMAP username <span>Optional</span></label><input id="setup-imap-user" name="username" autocomplete="off" placeholder="Uses your email address" maxlength="512" autocapitalize="none" spellcheck="false"></div>
+                </fieldset>
+                <fieldset class="setup-server-group">
+                  <legend>Outgoing · SMTP</legend>
+                  <div class="setup-field"><label for="setup-smtp-host">Hostname</label><input id="setup-smtp-host" name="smtpHost" placeholder="smtp.example.com" maxlength="253" autocapitalize="none" spellcheck="false" required></div>
+                  <div class="setup-field"><label for="setup-smtp-port">Port</label><input id="setup-smtp-port" name="smtpPort" type="number" min="1" max="65535" required></div>
+                  <div class="setup-field setup-wide"><label for="setup-smtp-security">SMTP security</label><select id="setup-smtp-security" name="smtpSecurity"><option value="tls">TLS</option><option value="starttls">STARTTLS</option></select></div>
+                  <div class="setup-field setup-wide"><label for="setup-smtp-user">SMTP username <span>Optional</span></label><input id="setup-smtp-user" name="smtpUsername" autocomplete="off" placeholder="Uses your IMAP username" maxlength="512" autocapitalize="none" spellcheck="false"></div>
+                </fieldset>
+              </div>
+            </div>
+            <p id="setup-error" class="setup-error" role="alert"></p>
+            <div class="setup-actions">
+              <button type="button" class="setup-link" data-setup-action="edit-email">Back</button>
+              <button type="submit" class="primary">Connect account <span data-icon="right"></span></button>
+            </div>
+          </form>
+        </section>
+        <section class="setup-page setup-result" data-setup-page="checking" hidden>
+          <span class="setup-indicator" data-icon="refresh" aria-hidden="true"></span>
+          <h1 id="setup-checking-title" tabindex="-1">Checking your connection</h1>
+          <p>Sumi is signing in to your incoming and outgoing mail servers.</p>
+        </section>
+        <section class="setup-page setup-result" data-setup-page="success" hidden>
+          <span class="setup-indicator setup-complete" data-icon="check" aria-hidden="true"></span>
+          <h1 id="setup-success-title" tabindex="-1">You’re connected.</h1>
+          <p id="setup-success-detail"></p>
+          <button type="button" class="primary" data-setup-action="finish">Open my inbox <span data-icon="right"></span></button>
+        </section>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="launcher" class="launcher" aria-label="Command launcher">
+    <div class="launcher-search">
+      <span data-icon="command" aria-hidden="true"></span>
+      <input id="launcher-input" type="text" role="combobox" aria-label="Find a command or message" aria-autocomplete="list" aria-expanded="true" aria-controls="launcher-list" placeholder="Find a command or message…" autocomplete="off" spellcheck="false" autofocus>
+      <button type="button" class="icon-button" data-action="close-launcher" data-icon="close" aria-label="Close command launcher"></button>
+    </div>
+    <div id="launcher-list" class="launcher-list" role="listbox" aria-label="Commands"></div>
+    <footer class="launcher-footer"><span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span><span><kbd>Enter</kbd> Open</span><span><kbd>Esc</kbd> Close</span></footer>
+    <span id="launcher-count" class="visually-hidden" role="status"></span>
+  </dialog>
+  <dialog id="shortcuts" aria-labelledby="shortcuts-title">
+    <header class="dialog-header"><h1 id="shortcuts-title">Keyboard shortcuts</h1><button class="icon-button" data-action="close-shortcuts" data-icon="close" aria-label="Close keyboard shortcuts"></button></header>
+    <dl class="shortcut-list"><div><dt>Command launcher</dt><dd><kbd>Ctrl Space</kbd></dd></div><div><dt>Search mail</dt><dd><kbd>Ctrl K</kbd></dd></div><div><dt>New message</dt><dd><kbd>N</kbd></dd></div><div><dt>Next / previous message</dt><dd><kbd>J</kbd> <kbd>K</kbd></dd></div><div><dt>Reply</dt><dd><kbd>R</kbd></dd></div><div><dt>Message actions</dt><dd><kbd>Shift F10</kbd></dd></div><div><dt>Close dialog</dt><dd><kbd>Esc</kbd></dd></div></dl>
+  </dialog>
+  <dialog id="preview" aria-labelledby="preview-title">
+    <header class="dialog-header"><h1 id="preview-title">Attachment</h1><button class="icon-button" data-action="close-preview" data-icon="close" aria-label="Close attachment"></button></header>
+    <img src="assets/courtyard.jpg" alt="Mossy stepping stones in a Kyoto courtyard after rain">
+    <div class="dialog-footer"><button class="button" data-action="download" data-value="0"><span data-icon="download"></span> Download</button></div>
+  </dialog>
+  <dialog id="confirmation" aria-labelledby="confirm-title">
+    <header class="dialog-header"><h1 id="confirm-title"></h1></header>
+    <p id="confirm-detail" class="confirm-detail"></p>
+    <form method="dialog" class="dialog-footer">
+      <button value="cancel" class="button" autofocus>Cancel</button>
+      <button value="accept" class="primary" id="confirm-accept">Confirm</button>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
