@@ -3,6 +3,7 @@ import { cleanMailLabel } from './mail-text.js';
 import { android, call, native } from './api.js';
 import { createLauncher } from './launcher.js';
 import { createCalendar } from './calendar.js';
+import { initLinuxUpdater, linuxUpdaterPlatform } from './updater.js';
 import { createSettingsNavigation } from './settings-navigation.js';
 import { createContactBook } from './contacts.js';
 import { initRecipientSuggestions } from './recipient-suggestions.js';
@@ -39,6 +40,11 @@ let composeBusy = false;
 initRecipientSuggestions(composeForm, () => currentDraft?.account);
 const contactBook = createContactBook({ confirm: confirmAction, errorMessage });
 const calendar = createCalendar({ confirm: confirmAction, errorMessage });
+const linuxUpdater = native && !android && linuxUpdaterPlatform(navigator.userAgent);
+if (!linuxUpdater) {
+  $('settings-tab-updates').remove();
+  $('settings-updates').remove();
+}
 const settingsNavigation = createSettingsNavigation($('settings'));
 let toastTimer;
 let lastRendered = null;
@@ -1210,3 +1216,5 @@ try {
   render();
   showToast(errorMessage(error));
 }
+
+if (linuxUpdater) void initLinuxUpdater({ errorMessage });

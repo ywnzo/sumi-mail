@@ -11,6 +11,8 @@ mod notifications;
 mod plugins;
 mod remote;
 pub mod store;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod updater;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::Utc;
@@ -1515,6 +1517,12 @@ pub fn run() {
             plugins::remove_workspace_plugin,
             plugins::read_workspace_plugin_state,
             plugins::write_workspace_plugin_state,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            updater::linux_updates_supported,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            updater::check_linux_update,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            updater::install_linux_update,
             quit_sumi,
             list_accounts,
             calendar_settings,

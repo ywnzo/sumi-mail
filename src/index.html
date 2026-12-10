@@ -323,6 +323,7 @@
           <button type="button" id="settings-tab-reading" data-settings-tab="reading" role="tab" aria-controls="settings-reading" aria-selected="false" tabindex="-1"><span data-icon="text" aria-hidden="true"></span>Reading</button>
           <button type="button" id="settings-tab-notifications" data-settings-tab="notifications" role="tab" aria-controls="settings-notifications" aria-selected="false" tabindex="-1"><span data-icon="unread" aria-hidden="true"></span>Notifications</button>
           <button type="button" id="settings-tab-assistant" data-settings-tab="assistant" role="tab" aria-controls="settings-assistant" aria-selected="false" tabindex="-1"><span data-icon="chat" aria-hidden="true"></span>Assistant</button>
+          <button type="button" id="settings-tab-updates" data-settings-tab="updates" role="tab" aria-controls="settings-updates" aria-selected="false" tabindex="-1"><span data-icon="refresh" aria-hidden="true"></span>Updates</button>
         </div>
         <div class="settings-content" id="settings-content">
           <section class="settings-page" id="settings-accounts" role="tabpanel" aria-labelledby="settings-tab-accounts">
@@ -389,6 +390,11 @@
               <button type="submit" class="button" id="ai-settings-save">Save provider</button>
               <p id="ai-settings-status" role="status"></p>
             </form>
+          </section>
+          <section class="settings-page" id="settings-updates" role="tabpanel" aria-labelledby="settings-tab-updates" hidden>
+            <h2>Updates</h2>
+            <button type="button" class="button" id="update-check" disabled>Check for updates</button>
+            <p id="update-check-status" class="form-status" role="status"></p>
           </section>
         </div>
       </div>
@@ -512,6 +518,15 @@
     <form method="dialog" class="dialog-footer">
       <button value="cancel" class="button" autofocus>Cancel</button>
       <button value="accept" class="primary" id="confirm-accept">Confirm</button>
+    </form>
+  </dialog>
+  <dialog id="linux-update" aria-labelledby="update-title" aria-describedby="update-detail">
+    <header class="dialog-header"><h1 id="update-title">Sumi update available</h1></header>
+    <p id="update-detail" class="confirm-detail"></p>
+    <p id="update-install-status" class="form-status" role="status"></p>
+    <form method="dialog" class="dialog-footer">
+      <button id="update-later" class="button" autofocus>Later</button>
+      <button type="button" id="update-install" class="primary">Install update</button>
     </form>
   </dialog>
   <div class="toast" id="toast" role="status" hidden></div>

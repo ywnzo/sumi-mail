@@ -16,6 +16,10 @@ cargo build --release --locked --manifest-path src-tauri/Cargo.toml
 
 All interface assets are bundled into the native executable. Starting the app requires no web server.
 
+The portable Linux x86-64 release checks GitHub when it opens and periodically while it is visible. You can also use **Settings → Updates**. Sumi installs only after you confirm and verifies the download against GitHub’s SHA-256 digest. After installation, choose **Quit Sumi** and reopen the app to use the new version. Keep the executable named `Sumi` in a folder you own and can write to.
+
+For each release tagged `v<version>`, upload `Sumi-<version>-Linux-x86_64.tar.gz` containing the executable as a single file named `Sumi` at the archive root. The updater uses the latest stable GitHub release. Upload the Android APK to the same release.
+
 ## Android
 
 The Android app supports Android 10 and newer. Open the mailbox drawer, Agenda, command launcher, or composer from the top bar. The Android back gesture returns to the inbox from a message and saves an open composer as a draft. Android Keystore protects credentials, and downloads appear in the system Downloads folder.
