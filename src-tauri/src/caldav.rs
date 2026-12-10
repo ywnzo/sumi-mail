@@ -24,7 +24,7 @@ pub struct Settings {
     pub google: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Calendar {
     url: String,
     name: String,
@@ -421,14 +421,52 @@ impl DavClient {
         Ok(events)
     }
 
-    pub fn tasks(&self) -> Result<TaskLists> {
+    pub fn agenda_week(&self, start: &str, end: &str) -> Result<AgendaWeek> {
+        let start_date = NaiveDateTime::parse_from_str(start, "%Y%m%dT%H%M%SZ").ok();
+        let end_date = NaiveDateTime::parse_from_str(end, "%Y%m%dT%H%M%SZ").ok();
+        if !is_utc(start)
+            || !is_utc(end)
+            || start >= end
+            || end_date
+                .zip(start_date)
+                .is_none_or(|(end, start)| end - start > chrono::Duration::days(8))
+        {
+            return Err("Choose a valid Agenda date range.".into());
+        }
+        let calendars = self.discover()?;
+        let mut result = AgendaWeek {
+            schedule: TaskLists {
+                tasks: Vec::new(),
+                lists: Vec::new(),
+                skipped: 0,
+            },
+            events: Vec::new(),
+            skipped_events: 0,
+        };
+        for calendar in calendars.iter().filter(|calendar| calendar.events) {
+            match self.events(&calendar.url, start, end) {
+                Ok(events) => result
+                    .events
+                    .extend(events.into_iter().map(|event| AgendaEvent {
+                        list: calendar.name.clone(),
+                        event,
+                    })),
+                Err(_) => result.skipped_events += 1,
+            }
+        }
+        if !self.bearer {
+            result.schedule = self.task_lists(calendars)?;
+        }
+        Ok(result)
+    }
+
+    fn task_lists(&self, calendars: Vec<Calendar>) -> Result<TaskLists> {
         const QUERY: &str = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO"/></C:comp-filter></C:filter></C:calendar-query>"#;
         let mut result = TaskLists {
             tasks: Vec::new(),
             lists: Vec::new(),
             skipped: 0,
         };
-        let calendars = self.discover()?;
         for calendar in calendars.into_iter().filter(|list| list.tasks) {
             let url = self.href(&self.origin, &calendar.url)?;
             let response = self.request(
@@ -823,6 +861,22 @@ fn unescape(value: &str) -> String {
         }
     }
     result
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgendaWeek {
+    #[serde(flatten)]
+    schedule: TaskLists,
+    events: Vec<AgendaEvent>,
+    skipped_events: usize,
+}
+
+#[derive(Serialize)]
+struct AgendaEvent {
+    #[serde(flatten)]
+    event: Event,
+    list: String,
 }
 
 #[derive(Serialize)]

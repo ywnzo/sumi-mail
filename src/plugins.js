@@ -1,3 +1,5 @@
+import { agendaWindow, groupAgendaWeek } from './agenda-week.js';
+import { icalUTC } from './calendar-dates.js';
 import { call, native } from './api.js';
 import { icon } from './icons.js';
 import { $, escape } from './render.js';
@@ -151,13 +153,22 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
   }
 
   async function request(target, method, value) {
-    if (method === 'agenda.tasks' || method === 'agenda.changeTask') {
+    if (method === 'agenda.week' || method === 'agenda.changeTask') {
       if (target.id !== 'agenda' || !find(target.id)?.bundledAgenda) {
-        throw new Error('CalDAV tasks are available to the bundled Agenda.');
+        throw new Error('Calendar and task access is available to the bundled Agenda.');
       }
       const current = account();
-      if (method === 'agenda.tasks') {
-        return current && current !== 'demo' ? call('workspace_agenda_tasks', { account: current }) : null;
+      if (method === 'agenda.week') {
+        const { start, end } = agendaWindow();
+        const result = current && current !== 'demo'
+          ? await call('workspace_agenda_week', { account: current, start: icalUTC(start), end: icalUTC(end) })
+          : null;
+        return {
+          ...groupAgendaWeek(result ?? {}, start),
+          connected: result != null,
+          lists: result?.lists ?? [],
+          skipped: (result?.skipped ?? 0) + (result?.skippedEvents ?? 0),
+        };
       }
       if (!current || current === 'demo') throw new Error('Connect a CalDAV task list before editing tasks.');
       if (typeof value?.calendar !== 'string' || value.calendar.length > 4096 || typeof value.change !== 'object') {

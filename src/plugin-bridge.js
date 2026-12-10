@@ -6,13 +6,13 @@
   let resolveReady;
   const ready = new Promise(resolve => { resolveReady = resolve; });
 
-  function request(method, value) {
+  function request(method, value, timeoutMs = 30_000) {
     return ready.then(() => new Promise((resolve, reject) => {
       const id = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
       const timeout = setTimeout(() => {
         pending.delete(id);
         reject(new Error('Sumi did not answer this request.'));
-      }, 30_000);
+      }, timeoutMs);
       pending.set(id, { resolve, reject, timeout });
       parent.postMessage({ sumi: 'request', session, id, method, value }, '*');
     }));
@@ -50,7 +50,7 @@
   Object.defineProperty(window, 'sumi', {
     value: Object.freeze({
       ready,
-      agendaTasks: () => request('agenda.tasks'),
+      agendaWeek: () => request('agenda.week', null, 90_000),
       changeAgendaTask: (calendar, change) => request('agenda.changeTask', { calendar, change }),
       getState: () => request('storage.get'),
       setState: value => request('storage.set', value),

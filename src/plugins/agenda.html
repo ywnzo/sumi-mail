@@ -41,18 +41,29 @@
   .task-fields { display: grid; gap: 3px; flex: 1 1 130px; min-width: 0; }
   .task-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
   .task-check input { flex: 0 0 auto; margin: 0; }
-  #caldav-closed .task-title { color: var(--muted); text-decoration: line-through; }
+  #week-range { margin: 0 0 8px; font-size: 12px; }
+  .agenda-day { padding: 8px 0 3px; border-block-start: 1px solid var(--line); }
+  .agenda-day + .agenda-day { margin-top: 0; }
+  .agenda-day h3 { margin: 0; font-size: 13px; font-weight: 600; }
+  .agenda-day h3[aria-current="date"] { font-weight: 750; }
+  .agenda-day ul { margin-block: 0; }
+  .agenda-day li { border-block-end: 0; }
+  .agenda-day li + li { border-block-start: 1px solid var(--line); }
+  .agenda-empty { margin: 3px 0 4px; font-size: 12px; }
+  .agenda-event { align-items: baseline; }
+  .agenda-done .task-title { color: var(--muted); text-decoration: line-through; }
+  #local-checklist > summary, #other-tasks > summary { color: var(--muted); padding-block: 5px; }
   @media (max-width: 310px) { .task-editor fieldset { grid-template-columns: minmax(0, 1fr); } }
 </style>
 <main>
   <h1>Agenda</h1>
-  <p id="today"></p>
   <section aria-labelledby="caldav-title">
-    <header><h2 id="caldav-title">CalDAV tasks</h2><div class="task-actions">
+    <header><h2 id="caldav-title">Next 7 days</h2><div class="task-actions">
       <button type="button" id="new-caldav-task" aria-controls="caldav-editor" aria-expanded="false" hidden>New task</button>
       <button type="button" id="refresh-tasks">Refresh</button>
     </div></header>
-    <p id="caldav-status" role="status">Loading tasks…</p>
+    <p id="week-range"></p>
+    <p id="caldav-status" role="status">Loading your agenda…</p>
     <form class="task-editor" method="post" id="caldav-editor" aria-labelledby="task-editor-title" hidden>
       <h3 id="task-editor-title">New CalDAV task</h3>
       <fieldset aria-labelledby="task-editor-title">
@@ -65,15 +76,15 @@
         </div>
       </fieldset>
     </form>
-    <ul id="caldav-open" aria-label="Open CalDAV tasks"></ul>
-    <details id="caldav-done" hidden><summary>Completed</summary><ul id="caldav-closed"></ul></details>
+    <div id="agenda-days"></div>
+    <details id="other-tasks" hidden><summary>Other tasks</summary><ul id="caldav-other"></ul></details>
   </section>
-  <section aria-labelledby="local-title">
-  <h2 id="local-title">Local checklist</h2>
-  <form id="local-form" aria-labelledby="local-title"><input id="task" placeholder="Add a task…" aria-label="Task" maxlength="160" required disabled><button disabled>Add</button></form>
-  <ul id="tasks" aria-label="Tasks"></ul>
-  <p id="status" role="status"></p>
-  </section>
+  <details id="local-checklist">
+    <summary id="local-title">Local checklist</summary>
+    <form id="local-form" aria-labelledby="local-title"><input id="task" placeholder="Add a task…" aria-label="Task" maxlength="160" required disabled><button disabled>Add</button></form>
+    <ul id="tasks" aria-label="Tasks"></ul>
+    <p id="status" role="status"></p>
+  </details>
 </main>
 <script>
   const tasks = document.getElementById('tasks');
@@ -83,7 +94,6 @@
   let entries = [];
   let saving = Promise.resolve();
   let focusTask = false;
-  document.getElementById('today').textContent = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(new Date());
   function draw() {
     tasks.replaceChildren(...entries.map((entry, index) => {
       const row = document.createElement('li');
@@ -123,9 +133,13 @@
   });
   const refresh = document.getElementById('refresh-tasks');
   const remoteStatus = document.getElementById('caldav-status');
-  const openTasks = document.getElementById('caldav-open');
-  const closedTasks = document.getElementById('caldav-closed');
-  const completed = document.getElementById('caldav-done');
+  const agendaDays = document.getElementById('agenda-days');
+  const weekRange = document.getElementById('week-range');
+  const otherTasks = document.getElementById('other-tasks');
+  const otherList = document.getElementById('caldav-other');
+  const localChecklist = document.getElementById('local-checklist');
+  let firstDay = '';
+  let lastLoadDay = '';
 
   function formatDue(value, zone) {
     const parts = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(value ?? '');
@@ -177,7 +191,7 @@
     editorOpener = opener;
     editor.reset();
     editTitle.value = task?.title ?? '';
-    editDay.value = calendarDay(task?.due);
+    editDay.value = task ? calendarDay(task.due) : firstDay;
     editList.replaceChildren(...writableLists.map(list => new Option(list.name, list.url)));
     if (task) editList.value = task.calendar;
     editList.disabled = Boolean(task);
@@ -202,9 +216,9 @@
     else if (!refresh.disabled) refresh.focus();
   }
 
-  function taskRow(task) {
+  function taskRow(task, timeLabel = '') {
     const row = document.createElement('li');
-    row.className = 'remote-task';
+    row.className = task.completed ? 'remote-task agenda-done' : 'remote-task';
     const fields = document.createElement('div');
     fields.className = 'task-fields';
     const title = document.createElement('span');
@@ -212,7 +226,7 @@
     title.textContent = task.title;
     const details = document.createElement('span');
     details.className = 'task-details';
-    details.textContent = [task.list, formatDue(task.due, task.dueZone)].filter(Boolean).join(' · ');
+    details.textContent = [timeLabel || formatDue(task.due, task.dueZone), 'Task', task.list].filter(Boolean).join(' · ');
     row.dataset.resource = task.resource;
     if (task.editable) {
       const check = document.createElement('input');
@@ -254,25 +268,73 @@
     return row;
   }
 
+  function eventRow(event, timeLabel) {
+    const row = document.createElement('li');
+    row.className = 'agenda-event';
+    const fields = document.createElement('div');
+    fields.className = 'task-fields';
+    const title = document.createElement('span');
+    const details = document.createElement('span');
+    title.textContent = event.title || 'Untitled event';
+    details.className = 'task-details';
+    details.textContent = [timeLabel, 'Event', event.list, event.location].filter(Boolean).join(' · ');
+    fields.append(title, details);
+    row.append(fields);
+    return row;
+  }
+
+  function showAgenda(days) {
+    firstDay = days[0]?.date ?? '';
+    const format = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    const dateFor = key => new Date(key + 'T12:00:00');
+    if (days.length) {
+      const first = dateFor(firstDay);
+      const last = dateFor(days[days.length - 1].date);
+      weekRange.textContent = format.formatRange
+        ? format.formatRange(first, last) : format.format(first) + ' – ' + format.format(last);
+    }
+    agendaDays.replaceChildren(...days.map(({ date, entries }, index) => {
+      const group = document.createElement('section');
+      group.className = 'agenda-day';
+      const heading = document.createElement('h3');
+      const day = document.createElement('time');
+      day.dateTime = date;
+      day.textContent = (index === 0 ? 'Today · ' : '') + format.format(dateFor(date));
+      heading.append(day);
+      if (index === 0) heading.setAttribute('aria-current', 'date');
+      group.append(heading);
+      if (entries.length) {
+        const list = document.createElement('ul');
+        list.append(...entries.map(({ kind, item, time }) => kind === 'event' ? eventRow(item, time) : taskRow(item, time)));
+        group.append(list);
+      } else {
+        const empty = document.createElement('p');
+        empty.className = 'agenda-empty';
+        empty.textContent = 'Nothing scheduled';
+        group.append(empty);
+      }
+      return group;
+    }));
+  }
+
   async function loadCalDav(saved = '') {
     if (loading) return;
     loading = true;
+    const requestedDay = new Date().toDateString();
     updateCalDavControls();
-    setCalDavStatus(saved || 'Loading tasks…');
+    setCalDavStatus(saved || 'Loading your agenda…');
     try {
-      const result = await sumi.agendaTasks();
-      const items = result?.tasks ?? [];
-      writableLists = (result?.lists ?? []).filter(list => list.writable);
-      openTasks.replaceChildren(...items.filter(task => !task.completed).map(taskRow));
-      closedTasks.replaceChildren(...items.filter(task => task.completed).map(taskRow));
-      completed.hidden = !closedTasks.childElementCount;
-      const message = !result ? 'Connect a CalDAV account in Calendar to see its tasks.'
-        : result.skipped ? 'Some task lists could not be loaded.'
-        : !items.length ? 'No CalDAV tasks found.'
-        : !writableLists.length ? 'These CalDAV task lists are read-only.' : '';
+      const result = await sumi.agendaWeek();
+      lastLoadDay = requestedDay;
+      writableLists = result.lists.filter(list => list.writable);
+      showAgenda(result.days);
+      otherList.replaceChildren(...result.otherTasks.map(task => taskRow(task)));
+      otherTasks.hidden = !result.otherTasks.length;
+      const message = !result.connected ? 'Connect a calendar to see your events and due tasks.'
+        : result.skipped ? 'Some calendars or task lists could not be loaded.' : '';
       setCalDavStatus([saved, message].filter(Boolean).join(' '));
     } catch (error) {
-      setCalDavStatus(saved ? saved + ' Refresh to see the latest tasks. ' + error.message : error.message);
+      setCalDavStatus(saved ? saved + ' Refresh to see the latest agenda. ' + error.message : error.message);
     } finally { loading = false; updateCalDavControls(); }
   }
 
@@ -321,9 +383,15 @@
   newTask.addEventListener('click', () => openEditor(null, newTask));
   refresh.addEventListener('click', () => void loadCalDav());
   void loadCalDav();
+  setInterval(() => {
+    if (lastLoadDay && !writing && editor.hidden && new Date().toDateString() !== lastLoadDay) {
+      void loadCalDav();
+    }
+  }, 60_000);
 
   sumi.onCommand(command => {
     if (command !== 'new-task') return;
+    localChecklist.open = true;
     if (input.disabled) focusTask = true;
     else input.focus();
   });

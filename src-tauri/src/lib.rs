@@ -1444,7 +1444,7 @@ pub fn run() {
             notifications::test_system_notification,
             plugins::workspace_plugins,
             plugins::bundled_agenda,
-            plugins::workspace_agenda_tasks,
+            plugins::workspace_agenda_week,
             plugins::change_workspace_agenda_task,
             plugins::install_workspace_plugin,
             plugins::enable_workspace_plugin,
