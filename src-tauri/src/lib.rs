@@ -4,6 +4,7 @@ mod caldav;
 mod contacts;
 mod mail_html;
 mod mail_image;
+mod notifications;
 mod plugins;
 mod remote;
 pub mod store;
@@ -1200,6 +1201,29 @@ fn prepare_file(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
+fn inbox_monitor(mailbox: Mailbox, app: tauri::AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(180));
+        let accounts = mailbox
+            .open()
+            .and_then(|db| store::accounts(&db))
+            .unwrap_or_default();
+        for account in accounts {
+            let Ok(_guard) = mailbox.network.lock() else {
+                return;
+            };
+            let result = mailbox.open().and_then(|mut db| {
+                let account = store::get_account(&db, &account.id)?;
+                let password = remote::unlock(&account.id)?;
+                remote::refresh_inbox(&mut db, &account, &password)
+            });
+            if result.is_ok() {
+                let _ = app.emit_to("main", "sumi-inbox-refreshed", &account.id);
+            }
+        }
+    });
+}
+
 fn backfill(mailbox: Mailbox) {
     std::thread::spawn(move || {
         use std::{collections::HashMap, time::Instant};
@@ -1396,6 +1420,7 @@ pub fn run() {
                 network: Arc::new(Mutex::new(())),
             };
             app.manage(mailbox.clone());
+            inbox_monitor(mailbox.clone(), app.handle().clone());
             backfill(mailbox);
             if let Err(error) = install_tray(app) {
                 eprintln!("Sumi couldn’t install the system tray icon: {error}");
@@ -1414,8 +1439,12 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            notifications::notification_settings,
+            notifications::set_mail_notifications,
+            notifications::test_system_notification,
             plugins::workspace_plugins,
             plugins::bundled_agenda,
+            plugins::workspace_agenda_tasks,
             plugins::install_workspace_plugin,
             plugins::enable_workspace_plugin,
             plugins::remove_workspace_plugin,

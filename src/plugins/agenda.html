@@ -2,6 +2,9 @@
 <style>
   :root { font: 14px/1.5 system-ui, sans-serif; color: #242424; background: #f7f5ef; --line: #dedad2; --muted: #65625b; }
   :root[data-theme=dark] { color: #eeeae2; background: #171614; --line: #383530; --muted: #aaa59b; }
+  :root[data-palette=indigo] { color: #e8ebfa; background: #141622; --line: #333a54; --muted: #a4afcd; }
+  :root[data-palette=moss] { color: #e5ebe2; background: #151a16; --line: #364438; --muted: #a9bdab; }
+  :root[data-palette=plum] { color: #f0e5ef; background: #1b151c; --line: #4a3a4b; --muted: #c3adbf; }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 18px; }
   main { max-width: 610px; margin: auto; }
@@ -16,13 +19,30 @@
   li label { flex: 1; overflow-wrap: anywhere; }
   li[data-done=true] label { color: var(--muted); text-decoration: line-through; }
   #status { margin-top: 8px; }
+  section + section { margin-top: 22px; }
+  h2 { font-size: 15px; margin: 0; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .remote-task { align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+  .remote-task span { overflow-wrap: anywhere; }
+  .task-details { color: var(--muted); font-size: 12px; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; }
 </style>
 <main>
   <h1>Agenda</h1>
   <p id="today"></p>
+  <section aria-labelledby="caldav-title">
+    <header><h2 id="caldav-title">CalDAV tasks</h2><button type="button" id="refresh-tasks">Refresh</button></header>
+    <p id="caldav-status" role="status">Loading tasks…</p>
+    <ul id="caldav-open" aria-label="Open CalDAV tasks"></ul>
+    <details id="caldav-done" hidden><summary>Completed</summary><ul id="caldav-closed"></ul></details>
+  </section>
+  <section aria-labelledby="local-title">
+  <h2 id="local-title">Local checklist</h2>
   <form><input id="task" placeholder="Add a task…" aria-label="Task" maxlength="160" required disabled><button disabled>Add</button></form>
   <ul id="tasks" aria-label="Tasks"></ul>
   <p id="status" role="status"></p>
+  </section>
 </main>
 <script>
   const tasks = document.getElementById('tasks');
@@ -70,6 +90,60 @@
     draw();
     void save();
   });
+  const refresh = document.getElementById('refresh-tasks');
+  const remoteStatus = document.getElementById('caldav-status');
+  const openTasks = document.getElementById('caldav-open');
+  const closedTasks = document.getElementById('caldav-closed');
+  const completed = document.getElementById('caldav-done');
+
+  function formatDue(value, zone) {
+    const parts = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(value ?? '');
+    if (!parts) return '';
+    const [, year, month, day, hour, minute, second, utc] = parts;
+    const iso = year + '-' + month + '-' + day;
+    if (utc) {
+      const date = new Date(iso + 'T' + hour + ':' + minute + ':' + second + 'Z');
+      if (Number.isFinite(+date)) return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+    }
+    const date = new Date(iso + 'T12:00:00Z');
+    if (!Number.isFinite(+date)) return '';
+    const dayLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(date);
+    return hour ? dayLabel + ' · ' + hour + ':' + minute + (zone ? ' ' + zone : '') : dayLabel;
+  }
+
+  function taskRow(task) {
+    const row = document.createElement('li');
+    row.className = 'remote-task';
+    const title = document.createElement('span');
+    const details = document.createElement('span');
+    title.textContent = task.title;
+    details.className = 'task-details';
+    details.textContent = [task.list, formatDue(task.due, task.dueZone)].filter(Boolean).join(' · ');
+    row.append(title, details);
+    return row;
+  }
+
+  async function loadCalDav() {
+    refresh.disabled = true;
+    remoteStatus.hidden = false;
+    remoteStatus.textContent = 'Loading tasks…';
+    try {
+      const result = await sumi.agendaTasks();
+      const items = result?.tasks ?? [];
+      openTasks.replaceChildren(...items.filter(task => !task.completed).map(taskRow));
+      closedTasks.replaceChildren(...items.filter(task => task.completed).map(taskRow));
+      completed.hidden = !closedTasks.childElementCount;
+      remoteStatus.textContent = !result ? 'Connect a CalDAV account in Calendar to see its tasks.'
+        : result.skipped ? 'Some task lists could not be loaded.'
+        : items.length ? '' : 'No CalDAV tasks found.';
+      remoteStatus.hidden = !remoteStatus.textContent;
+    } catch (error) { remoteStatus.textContent = error.message; }
+    finally { refresh.disabled = false; }
+  }
+
+  refresh.addEventListener('click', () => void loadCalDav());
+  void loadCalDav();
+
   sumi.onCommand(command => {
     if (command !== 'new-task') return;
     if (input.disabled) focusTask = true;

@@ -21,7 +21,7 @@ async function preview(command, args) {
     const plugins = JSON.parse(localStorage.getItem(pluginsKey) || '[]');
     const id = args?.id ?? args?.package?.manifest.id;
     const entry = plugins.find(plugin => plugin.manifest.id === id);
-    if (command === 'workspace_plugins') return plugins.map(({ manifest, enabled }) => ({ manifest, enabled }));
+    if (command === 'workspace_plugins') return plugins.map(({ manifest, enabled, bundledAgenda }) => ({ manifest, enabled, bundledAgenda }));
     switch (command) {
       case 'preview_workspace_plugin':
       case 'read_workspace_plugin_state':
@@ -32,10 +32,10 @@ async function preview(command, args) {
         entry.data = args.value;
         break;
       case 'install_workspace_plugin':
-        if (entry) Object.assign(entry, args.package);
+        if (entry) Object.assign(entry, args.package, { bundledAgenda: args.bundledAgenda === true });
         else {
           if (plugins.length >= 50) throw new Error('Sumi already has 50 installed plugins.');
-          plugins.push({ ...args.package, enabled: true, data: null });
+          plugins.push({ ...args.package, enabled: true, data: null, bundledAgenda: args.bundledAgenda === true });
         }
         break;
       case 'enable_workspace_plugin':

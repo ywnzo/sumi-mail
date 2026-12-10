@@ -323,6 +323,7 @@ fn sync_folder(
         None
     };
     let mut seen = HashSet::new();
+    let mut arrivals = Vec::new();
     let mut first_uid = None;
     if selected.exists > 0 {
         let sequence = format!(
@@ -342,6 +343,9 @@ fn sync_folder(
             .filter(|item| !item.flags().contains(&Flag::Deleted))
         {
             let Some(uid) = item.uid else { continue };
+            if folder == "inbox" {
+                arrivals.push((uid, !item.flags().contains(&Flag::Seen)));
+            }
             let id = cache_fetch(
                 db,
                 session,
@@ -384,7 +388,14 @@ fn sync_folder(
         tx.execute("DELETE FROM messages WHERE id=?1", [id])
             .map_err(store::db_error)?;
     }
-    tx.commit().map_err(store::db_error)
+    let count = if folder == "inbox" {
+        crate::notifications::count_arrivals(&tx, &account.id, name, validity, &arrivals)?
+    } else {
+        0
+    };
+    tx.commit().map_err(store::db_error)?;
+    crate::notifications::new_mail(db, count);
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -672,6 +683,13 @@ pub fn load_older(
         more: more && !messages.is_empty(),
         messages,
     })
+}
+
+pub fn refresh_inbox(db: &mut Connection, account: &Account, password: &str) -> Result<()> {
+    let mut session = login(account, password)?;
+    let result = sync_folder(db, &mut session, account, "inbox", "INBOX");
+    let _ = session.logout();
+    result
 }
 
 pub fn refresh(db: &mut Connection, account: &Account, password: &str) -> Result<()> {

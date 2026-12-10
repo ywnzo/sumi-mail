@@ -54,6 +54,26 @@
   --badge: #26231f;
   --shadow: 0 24px 80px #0008;
 }
+/* Named palettes retain the dark color scheme and monochrome glyphs. */
+:root[data-palette="indigo"] {
+  --canvas: #11131e; --panel: #171a29; --sidebar: #0e1019; --bar: #141622;
+  --line: #292e44; --line-strong: #3c4564; --ink: #e8ebfa; --body: #ccd3eb; --muted: #a4afcd;
+  --accent: #aebffc; --accent-hover: #c6d1ff; --on-accent: #1a2341; --focus: #929ec4;
+  --field-focus: #202538; --tint: #252d47; --hover: #20263a; --badge: #252c42; --olive: #b6c8ed;
+}
+:root[data-palette="moss"] {
+  --canvas: #111611; --panel: #171d17; --sidebar: #0d120e; --bar: #141a15;
+  --line: #29372a; --line-strong: #3b4b3b; --ink: #e5ebe2; --body: #cbd9ca; --muted: #a9bdab;
+  --accent: #b4d7ae; --accent-hover: #c7e4c3; --on-accent: #1c321f; --focus: #8ca48e;
+  --field-focus: #202b21; --tint: #253627; --hover: #212d22; --badge: #273428; --olive: #c2d0a6;
+}
+:root[data-palette="plum"] {
+  --canvas: #181219; --panel: #201721; --sidebar: #140f15; --bar: #1b141d;
+  --line: #362837; --line-strong: #4e3b50; --ink: #f0e5ef; --body: #dfcfe0; --muted: #c3adbf;
+  --accent: #e0b5da; --accent-hover: #ebc8e6; --on-accent: #361f34; --focus: #ad92af;
+  --field-focus: #302333; --tint: #3b293b; --hover: #2e2230; --badge: #382937; --olive: #c8b7d5;
+}
+:root[data-palette]:not([data-palette=""]) { accent-color: var(--accent); }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; height: 100dvh; display: grid; grid-template-rows: 34px minmax(0, 1fr); }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -762,4 +782,12 @@ label:has(input:is([type="checkbox"], [type="radio"]):focus-visible) {
 @media (max-width: 560px) {
   .workspace[data-extension="panel"] .list-pane { display: none; }
   .workspace[data-extension="panel"] #extension-view { grid-column: 1 / -1; }
+}
+
+#notification-settings .appearance label { display: flex; align-items: center; gap: 7px; }
+#notification-settings .appearance { flex-wrap: wrap; }
+#notification-status:empty { display: none; }
+:root[data-theme="dark"][data-palette]:not([data-palette=""]) ::selection { background: var(--line-strong); }
+@media (forced-colors: active) {
+  :root[data-palette]:not([data-palette=""]) { --focus: Highlight; }
 }

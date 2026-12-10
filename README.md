@@ -24,7 +24,7 @@ Refresh from the toolbar or let Sumi refresh the active mailbox every three minu
 
 Compose, reply, forward, attach files, and save local drafts. Drafts are saved explicitly or when closing the composer. Attachment downloads go to the system Downloads directory and keep existing files with the same name. When an SMTP server accepts a message, Sumi keeps a local Sent copy and attempts to add it to the provider’s Sent folder.
 
-Sumi defaults to a dark theme and an icon-only sidebar. Search, refresh, and sorting sit in the mailbox header. The sidebar carries its own collapse control. Use **Show sidebar** in the title bar to reopen it when hidden. Use **Settings → Appearance** to change the theme, choose Roomy, Balanced, or Compact density, or expand or hide the sidebar. Press **Ctrl+Space** in the mailbox to open the command launcher.
+Sumi defaults to a dark theme and an icon-only sidebar. Search, refresh, and sorting sit in the mailbox header. The sidebar carries its own collapse control. Use **Show sidebar** in the title bar to reopen it when hidden. Use **Settings → Appearance** to choose Dark, Light, System, Indigo, Moss, or Plum, select Roomy, Balanced, or Compact density, or expand or hide the sidebar. Press **Ctrl+Space** in the mailbox to open the command launcher.
 
 The reader displays formatted HTML with supported newsletter styles and a plain-text alternative. Embedded raster images are available offline. Use **Show images** below the message’s three-dot button to fetch hosted raster images over HTTPS for one message. **Always load images from this sender** saves a local preference for that sender address in the receiving mailbox. Revoke it from the same menu. Email scripts, external stylesheets, and active elements are filtered out. Older cached messages acquire the updated formatted version on their next refresh. OAuth, custom-folder management, a complete historical archive, and signed installers are outside this version.
 
@@ -35,7 +35,9 @@ Open **Calendar** from the sidebar or the command launcher. Connect an HTTPS Cal
 
 Sumi discovers event calendars, shows the month and day agenda, and reads all-day, timed, and recurring events. On a writable calendar you can create, edit, and delete individual events and recurring series. Series with individually modified occurrences are available to view. A read-only or shared calendar uses the permissions advertised by its server.
 
-The system tray has **Open Sumi** and **Quit Sumi**. Closing the window keeps the mail backfill running when a tray is available.
+**Agenda** shows tasks from CalDAV collections that expose `VTODO` items for the active account. It lists open and completed tasks with their due dates and calendar names. Use **Refresh** to fetch changes. Edit synced tasks in your CalDAV task app. Agenda keeps its local checklist separately. Google Tasks is separate from the Google Calendar CalDAV connection.
+
+The system tray has **Open Sumi** and **Quit Sumi**. Closing the window keeps inbox checks and mail backfill running when a tray is available. Sumi checks for new mail about every three minutes and shows Linux desktop notifications for new unread messages, without including sender names or subjects. **Settings → Notifications** lets you disable alerts or send a test notification.
 
 ### Inbox photos and logos
 

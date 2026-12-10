@@ -205,6 +205,7 @@ pub fn initialize(db: &mut Connection) -> rusqlite::Result<()> {
              json TEXT NOT NULL
          );",
     )?;
+    crate::notifications::initialize(db)?;
     let tx = db.transaction()?;
     if tx.execute(
         "INSERT OR IGNORE INTO metadata VALUES ('mail_search_seeded', '1')",

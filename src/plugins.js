@@ -98,6 +98,8 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     }
   }
 
+  const appearance = () => ({ theme: document.documentElement.dataset.theme, palette: document.documentElement.dataset.palette });
+
   function send(target, data) {
     if (active === target) target.frame.contentWindow?.postMessage({ ...data, session: target.session }, '*');
   }
@@ -149,6 +151,13 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
   }
 
   async function request(target, method, value) {
+    if (method === 'agenda.tasks') {
+      if (target.id !== 'agenda' || !find(target.id)?.bundledAgenda) {
+        throw new Error('CalDAV tasks are available to the bundled Agenda.');
+      }
+      const current = account();
+      return current && current !== 'demo' ? call('workspace_agenda_tasks', { account: current }) : null;
+    }
     if (method === 'storage.get') return call('read_workspace_plugin_state', { id: target.id });
     if (method === 'storage.set') {
       const serialized = JSON.stringify(value);
@@ -178,7 +187,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     if (data.sumi === 'ready') {
       if (target.ready) return;
       target.ready = true;
-      send(target, { sumi: 'init', theme: document.documentElement.dataset.theme });
+      send(target, { sumi: 'init', ...appearance() });
       if (target.command) send(target, { sumi: 'command', command: target.command });
       return;
     }
@@ -192,10 +201,10 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
   });
 
   new MutationObserver(() => {
-    if (active) send(active, { sumi: 'theme', theme: document.documentElement.dataset.theme });
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    if (active) send(active, { sumi: 'theme', ...appearance() });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-palette'] });
 
-  async function install(packageData) {
+  async function install(packageData, bundledAgenda = false) {
     const { id, name, permissions, network } = packageData.manifest;
     const notes = [];
     if (permissions.includes('calendar.read')) notes.push('It can read events from the active account’s calendar.');
@@ -204,7 +213,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     if ((notes.length || replacing) && !await confirm(replacing ? 'Replace ' + name + '?' : 'Install ' + name + '?',
       notes.join(' ') || 'The existing plugin data will be kept.', replacing ? 'Replace plugin' : 'Install plugin')) return;
     if (active?.id === id) close();
-    await call('install_workspace_plugin', { package: packageData });
+    await call('install_workspace_plugin', { package: packageData, bundledAgenda });
     await refresh();
     status.textContent = name + ' is installed.';
   }
@@ -236,7 +245,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
       return response.text();
     }));
     await install(parsePlugin(JSON.stringify({ manifest: { id: 'agenda', name: 'Agenda', api: 1,
-      description: 'A personal checklist beside your inbox.', commands: [{ id: 'new-task', title: 'Add an agenda task' }] }, html })));
+      description: 'A personal checklist beside your inbox.', commands: [{ id: 'new-task', title: 'Add an agenda task' }] }, html })), true);
   }));
 
   list.addEventListener('change', event => {

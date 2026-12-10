@@ -29,6 +29,20 @@ pub struct Calendar {
     url: String,
     name: String,
     writable: bool,
+    #[serde(skip)]
+    events: bool,
+    #[serde(skip)]
+    tasks: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    title: String,
+    list: String,
+    due: Option<String>,
+    due_zone: String,
+    completed: bool,
 }
 
 #[derive(Serialize)]
@@ -194,6 +208,14 @@ impl DavClient {
     }
 
     pub fn calendars(&self) -> Result<Vec<Calendar>> {
+        Ok(self
+            .discover()?
+            .into_iter()
+            .filter(|list| list.events)
+            .collect())
+    }
+
+    fn discover(&self) -> Result<Vec<Calendar>> {
         let starting = if self.origin.path() == "/" {
             self.href(&self.origin, "/.well-known/caldav")?
         } else {
@@ -246,7 +268,7 @@ impl DavClient {
         calendars.sort_by(|a, b| a.name.cmp(&b.name).then(a.url.cmp(&b.url)));
         calendars.dedup_by(|a, b| a.url == b.url);
         if calendars.is_empty() {
-            return Err("No event calendars were found at this CalDAV URL.".into());
+            return Err("No calendars or task lists were found at this CalDAV URL.".into());
         }
         Ok(calendars)
     }
@@ -264,11 +286,19 @@ impl DavClient {
             }) {
                 continue;
             }
-            if prop(response, CAL, "supported-calendar-component-set").is_some_and(|node| {
-                !node
-                    .children()
-                    .any(|child| child.attribute("name") == Some("VEVENT"))
-            }) {
+            let components = prop(response, CAL, "supported-calendar-component-set");
+            let supports = |name| {
+                components.is_none_or(|node| {
+                    node.children().any(|child| {
+                        child
+                            .attribute("name")
+                            .is_some_and(|component| component.eq_ignore_ascii_case(name))
+                    })
+                })
+            };
+            let events = supports("VEVENT");
+            let tasks = supports("VTODO");
+            if !events && !tasks {
                 continue;
             }
             let Some(href) = child(response, DAV, "href").and_then(|node| node.text()) else {
@@ -295,6 +325,8 @@ impl DavClient {
                 url: url.into(),
                 name,
                 writable,
+                events,
+                tasks,
             });
             if calendars.len() >= 100 {
                 break;
@@ -362,6 +394,66 @@ impl DavClient {
             }
         }
         Ok(events)
+    }
+
+    pub fn tasks(&self) -> Result<TaskLists> {
+        const QUERY: &str = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO"/></C:comp-filter></C:filter></C:calendar-query>"#;
+        let mut result = TaskLists {
+            tasks: Vec::new(),
+            skipped: 0,
+        };
+        let calendars = self.discover()?;
+        for calendar in calendars.iter().filter(|list| list.tasks) {
+            let url = self.href(&self.origin, &calendar.url)?;
+            let response = self.request(
+                "REPORT",
+                &url,
+                Some(QUERY),
+                &[
+                    ("depth", "1"),
+                    ("content-type", "application/xml; charset=utf-8"),
+                ],
+            );
+            match response.and_then(success).and_then(response_text) {
+                Ok(xml) => {
+                    let doc = match parse_xml(&xml) {
+                        Ok(doc) => doc,
+                        Err(_) => {
+                            result.skipped += 1;
+                            continue;
+                        }
+                    };
+                    for response in doc
+                        .root_element()
+                        .children()
+                        .filter(|node| node.has_tag_name((DAV, "response")))
+                    {
+                        let Some(data) =
+                            prop(response, CAL, "calendar-data").and_then(|node| node.text())
+                        else {
+                            continue;
+                        };
+                        result.tasks.extend(
+                            components(&unfold(data), "VTODO")
+                                .iter()
+                                .filter_map(|item| read_task(item, &calendar.name)),
+                        );
+                        if result.tasks.len() > 10_000 {
+                            return Err("The CalDAV account has more than 10,000 tasks.".into());
+                        }
+                    }
+                }
+                Err(_) => result.skipped += 1,
+            }
+        }
+        result.tasks.sort_by(|a, b| {
+            a.completed
+                .cmp(&b.completed)
+                .then_with(|| a.due.is_none().cmp(&b.due.is_none()))
+                .then(a.due.cmp(&b.due))
+                .then(a.title.cmp(&b.title))
+        });
+        Ok(result)
     }
 
     fn event_resource(&self, calendar: &str, resource: &str) -> Result<Url> {
@@ -565,15 +657,21 @@ fn unfold(text: &str) -> Vec<String> {
 }
 
 fn vevents(lines: &[String]) -> Vec<Vec<&str>> {
+    components(lines, "VEVENT")
+}
+
+fn components<'a>(lines: &'a [String], kind: &str) -> Vec<Vec<&'a str>> {
+    let begin = format!("BEGIN:{kind}");
+    let end = format!("END:{kind}");
     let mut depth = 0u32;
     let mut result = Vec::new();
     let mut current = Vec::new();
     for line in lines {
-        if line.eq_ignore_ascii_case("BEGIN:VEVENT") && depth == 0 {
+        if line.eq_ignore_ascii_case(&begin) && depth == 0 {
             depth = 1;
             current.clear();
         } else if depth > 0 {
-            if line.eq_ignore_ascii_case("END:VEVENT") && depth == 1 {
+            if line.eq_ignore_ascii_case(&end) && depth == 1 {
                 result.push(std::mem::take(&mut current));
                 depth = 0;
             } else if line.to_ascii_uppercase().starts_with("BEGIN:") {
@@ -610,6 +708,47 @@ fn unescape(value: &str) -> String {
         }
     }
     result
+}
+
+#[derive(Serialize)]
+pub struct TaskLists {
+    tasks: Vec<Task>,
+    skipped: usize,
+}
+
+fn read_task(lines: &[&str], list: &str) -> Option<Task> {
+    let prop = |name| {
+        lines
+            .iter()
+            .find(|line| property_name(line) == name)
+            .and_then(|line| line.split_once(':'))
+    };
+    let status = prop("STATUS").map_or("", |(_, status)| status.trim());
+    if status.eq_ignore_ascii_case("CANCELLED") {
+        return None;
+    }
+    let due = prop("DUE");
+    let due_zone = due
+        .and_then(|(key, _)| {
+            key.split(';')
+                .filter_map(|part| part.split_once('='))
+                .find(|(name, _)| name.eq_ignore_ascii_case("TZID"))
+        })
+        .map_or_else(String::new, |(_, zone)| {
+            zone.trim_matches('"').chars().take(120).collect()
+        });
+    Some(Task {
+        title: prop("SUMMARY")
+            .map(|(_, text)| unescape(text).chars().take(500).collect())
+            .filter(|title: &String| !title.trim().is_empty())
+            .unwrap_or_else(|| "Untitled task".into()),
+        list: list.into(),
+        due: due.map(|(_, value)| value.chars().take(32).collect()),
+        due_zone,
+        completed: status.eq_ignore_ascii_case("COMPLETED")
+            || prop("COMPLETED").is_some()
+            || prop("PERCENT-COMPLETE").is_some_and(|(_, value)| value.trim() == "100"),
+    })
 }
 
 fn read_event(lines: &[&str], resource: &str, etag: &str) -> Option<Event> {
@@ -1126,5 +1265,54 @@ BEGIN:VEVENT"
         assert!(client
             .event_resource("/dav/calendar/", "/dav/other/event.ics")
             .is_err());
+    }
+}
+
+#[cfg(test)]
+mod task_tests {
+    use super::*;
+
+    #[test]
+    fn discovery_distinguishes_event_calendars_and_task_lists() {
+        let client = DavClient::new(
+            &Settings {
+                server: "https://calendar.test/dav/".into(),
+                username: "test".into(),
+                use_mail_password: false,
+                google: false,
+            },
+            String::new(),
+        )
+        .unwrap();
+        let xml = r#"<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+            <D:response><D:href>/dav/tasks/</D:href><D:propstat><D:prop>
+            <D:displayname>Tasks</D:displayname><D:resourcetype><C:calendar/></D:resourcetype>
+            <C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>
+            </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+            <D:response><D:href>/dav/events/</D:href><D:propstat><D:prop>
+            <D:displayname>Events</D:displayname><D:resourcetype><C:calendar/></D:resourcetype>
+            <C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set>
+            </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+            </D:multistatus>"#;
+        let lists = client
+            .collections(&client.origin, &parse_xml(xml).unwrap())
+            .unwrap();
+        assert_eq!(lists.len(), 2);
+        assert!(lists[0].tasks && !lists[0].events);
+        assert!(lists[1].events && !lists[1].tasks);
+    }
+
+    #[test]
+    fn reads_open_and_completed_tasks_without_nested_alarm_properties() {
+        let data = unfold("BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:one\nSUMMARY:Call the\n  office\nDUE;VALUE=DATE:20261215\nBEGIN:VALARM\nDESCRIPTION:Alarm only\nEND:VALARM\nEND:VTODO\nBEGIN:VEVENT\nSUMMARY:Meeting\nEND:VEVENT\nBEGIN:VTODO\nUID:two\nSTATUS:COMPLETED\nEND:VTODO\nBEGIN:VTODO\nUID:three\nSTATUS:CANCELLED\nEND:VTODO\nEND:VCALENDAR");
+        let tasks: Vec<_> = components(&data, "VTODO")
+            .iter()
+            .filter_map(|item| read_task(item, "Work"))
+            .collect();
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].title, "Call the office");
+        assert_eq!(tasks[0].due.as_deref(), Some("20261215"));
+        assert!(!tasks[0].completed);
+        assert!(tasks[1].completed);
     }
 }

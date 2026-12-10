@@ -5,6 +5,7 @@ use crate::{
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tauri::{
     http::{Request, Response},
     Manager, State,
@@ -51,9 +52,11 @@ pub struct Package {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Installed {
     manifest: Manifest,
     enabled: bool,
+    bundled_agenda: bool,
 }
 
 fn identifier(value: &str) -> bool {
@@ -117,7 +120,49 @@ pub fn initialize(db: &Connection) -> rusqlite::Result<()> {
         id TEXT PRIMARY KEY, manifest TEXT NOT NULL, html TEXT NOT NULL,
         enabled INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL DEFAULT 'null'
     )",
-    )
+    )?;
+    let old: Option<String> = db
+        .query_row(
+            "SELECT html FROM workspace_plugins WHERE id='agenda'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    // Upgrade the original bundled Agenda, preserving its preferences and task state.
+    if old.is_some_and(|html| {
+        format!("{:x}", Sha256::digest(html.as_bytes()))
+            == "90b35fe676b3b60b61b5ce0feea3dfeab937c4bbb14583966b09e82d40ed3351"
+    }) {
+        db.execute(
+            "UPDATE workspace_plugins SET html=?1 WHERE id='agenda'",
+            [bundled_agenda()],
+        )?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(super) async fn workspace_agenda_tasks(
+    state: State<'_, Mailbox>,
+    account: String,
+) -> Result<Option<crate::caldav::TaskLists>> {
+    state
+        .dispatch(false, move |db| {
+            if !load(db, "agenda")?.is_some_and(|package| package.html == bundled_agenda()) {
+                return Err("CalDAV tasks are available to the bundled Agenda.".into());
+            }
+            let Some(settings) = crate::caldav::settings(db, &account)? else {
+                return Ok(None);
+            };
+            // Google's Calendar CalDAV interface does not expose Google Tasks.
+            if settings.google {
+                return Err(
+                    "Google Calendar’s CalDAV connection does not expose Google Tasks.".into(),
+                );
+            }
+            crate::caldav::client(db, &account)?.tasks().map(Some)
+        })
+        .await
 }
 
 fn load(db: &Connection, id: &str) -> Result<Option<Package>> {
@@ -187,13 +232,14 @@ pub async fn workspace_plugins(state: State<'_, Mailbox>) -> Result<Vec<Installe
     state
         .dispatch(false, |db| {
             let mut query = db
-                .prepare("SELECT manifest, enabled FROM workspace_plugins ORDER BY rowid")
+                .prepare("SELECT manifest, enabled, id='agenda' AND html=?1 FROM workspace_plugins ORDER BY rowid")
                 .map_err(db_error)?;
             let rows = query
-                .query_map([], |row| {
+                .query_map([bundled_agenda()], |row| {
                     Ok(Installed {
                         manifest: store::decode(row.get(0)?)?,
                         enabled: row.get(1)?,
+                        bundled_agenda: row.get(2)?,
                     })
                 })
                 .map_err(db_error)?;

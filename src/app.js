@@ -355,6 +355,7 @@ async function switchAccount(id, syncAfter = true) {
   if (state.account.id !== account.id) {
     mailAssistant.reset();
     closeMessageMenu();
+    plugins.close();
   }
   clearSelection();
   state.account = account;
@@ -717,7 +718,10 @@ const formattedReader = createFormattedReader({
 });
 
 function updateTheme(theme) {
-  const resolved = theme === 'system' ? themeQuery.matches ? 'dark' : 'light' : theme;
+  const palette = ['indigo', 'moss', 'plum'].includes(theme) ? theme : '';
+  const resolvesLight = theme === 'light' || (theme === 'system' && !themeQuery.matches);
+  const resolved = resolvesLight ? 'light' : 'dark';
+  document.documentElement.dataset.palette = palette;
   document.documentElement.dataset.theme = resolved;
   formattedReader.setTheme(resolved);
 }
@@ -804,6 +808,8 @@ function launcherCommands(searching) {
     command('Use dark theme', 'settings', 'theme', 'Appearance', 'night colors', 'dark'),
     command('Use light theme', 'settings', 'theme', 'Appearance', 'day colors', 'light'),
     command('Follow system theme', 'settings', 'theme', 'Appearance', 'colors automatic', 'system'),
+    ...['Indigo', 'Moss', 'Plum'].map(name =>
+      command(`Use ${name} theme`, 'settings', 'theme', 'Appearance', 'color palette', name.toLowerCase())),
     command('Prefer formatted email', 'mail', 'messageFormat', 'Appearance', 'html format rich', 'html'),
     command('Prefer plain-text email', 'text', 'messageFormat', 'Appearance', 'text format', 'text'),
     command('Center messages', 'panel', 'messageWidth', 'Appearance', 'reader layout narrow', 'centered'),
@@ -1044,13 +1050,50 @@ document.addEventListener('keydown', event => {
   void handleAction(action, undefined, message).catch(error => showToast(errorMessage(error)));
 });
 
+const notificationToggle = $('mail-notifications');
+const notificationStatus = $('notification-status');
+if (native) {
+  void call('notification_settings').then(active => {
+    if (active == null) return;
+    notificationToggle.checked = active;
+    $('notification-settings').hidden = false;
+  }).catch(error => showToast(errorMessage(error)));
+  window.__TAURI__.event.listen('sumi-inbox-refreshed', ({ payload }) => {
+    if (payload === state.account.id && state.folder === 'inbox' && !state.syncing.has(payload)) {
+      void reload().catch(() => {});
+    }
+  }).catch(error => showToast(errorMessage(error)));
+}
+notificationToggle.addEventListener('change', async () => {
+  notificationToggle.disabled = true;
+  notificationStatus.textContent = '';
+  try { await call('set_mail_notifications', { active: notificationToggle.checked }); }
+  catch (error) {
+    notificationToggle.checked = !notificationToggle.checked;
+    notificationStatus.textContent = errorMessage(error);
+  }
+  finally { notificationToggle.disabled = false; }
+});
+$('test-notification').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  notificationStatus.textContent = '';
+  try {
+    await call('test_system_notification');
+    notificationStatus.textContent = 'Test notification sent.';
+  } catch (error) { notificationStatus.textContent = errorMessage(error); }
+  finally { button.disabled = false; }
+});
+
 try {
   state.accounts = await call('list_accounts');
   state.sampleAvailable = state.accounts.length === 0 && !await call('has_connected_account');
   await switchAccount(localStorage.getItem('mailo.account'), false);
   if (state.account.id && state.account.id !== 'demo') void sync(false);
   if (state.sampleAvailable && !localStorage.getItem('mailo.onboarded')) accountSetup.open(true);
-  window.setInterval(() => { if (!document.hidden) void sync(false); }, 3 * 60 * 1000);
+  window.setInterval(() => {
+    if (!document.hidden && state.folder !== 'inbox') void sync(false);
+  }, 3 * 60 * 1000);
 } catch (error) {
   render();
   showToast(errorMessage(error));

@@ -312,11 +312,19 @@
         <h2>Mailboxes</h2><div id="accounts"></div>
         <button class="button add-account-button" data-action="add-account"><span data-icon="plus"></span> Add an email account</button>
         <h2>Appearance</h2>
-        <div class="appearance"><label for="theme">Theme</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></div>
+        <div class="appearance"><label for="theme">Theme</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option><option value="indigo">Indigo</option><option value="moss">Moss</option><option value="plum">Plum</option></select></div>
         <div class="appearance"><label for="density">Density</label><select id="density"><option value="roomy">Roomy</option><option value="balanced">Balanced</option><option value="compact">Compact</option></select></div>
         <div class="appearance"><label for="sidebar-mode">Sidebar</label><select id="sidebar-mode"><option value="expanded">Expanded</option><option value="collapsed">Icons only</option><option value="hidden">Hidden</option></select></div>
         <div class="appearance"><label for="email-format">Email format</label><select id="email-format"><option value="html">Formatted HTML</option><option value="text">Plain text</option></select></div>
         <div class="appearance"><label for="message-width">Message width</label><select id="message-width"><option value="centered">Centered</option><option value="full">Full width</option></select></div>
+        <section id="notification-settings" hidden>
+          <h2>Notifications</h2>
+          <div class="appearance">
+            <label><input id="mail-notifications" type="checkbox"> Notify me about new mail</label>
+            <button type="button" class="button" id="test-notification">Send test notification</button>
+          </div>
+          <p id="notification-status" class="form-status" role="status"></p>
+        </section>
         <form id="ai-settings">
           <h2>Assistant</h2>
           <div class="appearance"><label for="ai-provider">Provider</label>

@@ -18,8 +18,9 @@
     }));
   }
 
-  function applyTheme(theme) {
+  function applyTheme(theme, palette) {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.palette = palette ?? '';
     document.documentElement.style.colorScheme = theme;
     for (const listener of themes) listener(theme);
   }
@@ -29,7 +30,7 @@
     const message = event.data;
     if (message.sumi === 'init' && !session) {
       session = message.session;
-      applyTheme(message.theme);
+      applyTheme(message.theme, message.palette);
       resolveReady();
       return;
     }
@@ -43,12 +44,13 @@
       else current.resolve(message.value);
     } else if (message.sumi === 'command') {
       for (const listener of commands) listener(message.command);
-    } else if (message.sumi === 'theme') applyTheme(message.theme);
+    } else if (message.sumi === 'theme') applyTheme(message.theme, message.palette);
   });
 
   Object.defineProperty(window, 'sumi', {
     value: Object.freeze({
       ready,
+      agendaTasks: () => request('agenda.tasks'),
       getState: () => request('storage.get'),
       setState: value => request('storage.set', value),
       onCommand(listener) { commands.add(listener); return () => commands.delete(listener); },
