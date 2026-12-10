@@ -1415,6 +1415,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             plugins::workspace_plugins,
+            plugins::bundled_agenda,
             plugins::install_workspace_plugin,
             plugins::enable_workspace_plugin,
             plugins::remove_workspace_plugin,

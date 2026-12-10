@@ -231,10 +231,10 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     });
   });
   $('install-agenda').addEventListener('click', () => void change(async () => {
-    const html = await fetch('./plugins/agenda.html').then(response => {
+    const html = await (native ? call('bundled_agenda') : fetch('./plugins/agenda.html').then(response => {
       if (!response.ok) throw new Error('The bundled Agenda plugin could not be loaded.');
       return response.text();
-    });
+    }));
     await install(parsePlugin(JSON.stringify({ manifest: { id: 'agenda', name: 'Agenda', api: 1,
       description: 'A personal checklist beside your inbox.', commands: [{ id: 'new-task', title: 'Add an agenda task' }] }, html })));
   }));

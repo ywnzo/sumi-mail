@@ -15,6 +15,11 @@ const MAX_STATE_BYTES: usize = 64 * 1024;
 const MAX_PLUGINS: usize = 50;
 const BRIDGE: &str = include_str!("../../src/plugin-bridge.js");
 
+#[tauri::command]
+pub(super) fn bundled_agenda() -> &'static str {
+    include_str!("../../src/plugins/agenda.html")
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
