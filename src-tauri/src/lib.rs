@@ -1445,6 +1445,7 @@ pub fn run() {
             plugins::workspace_plugins,
             plugins::bundled_agenda,
             plugins::workspace_agenda_tasks,
+            plugins::change_workspace_agenda_task,
             plugins::install_workspace_plugin,
             plugins::enable_workspace_plugin,
             plugins::remove_workspace_plugin,

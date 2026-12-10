@@ -128,10 +128,14 @@ pub fn initialize(db: &Connection) -> rusqlite::Result<()> {
             |row| row.get(0),
         )
         .optional()?;
-    // Upgrade the original bundled Agenda, preserving its preferences and task state.
+    // Replace known bundled versions without overwriting a third-party Agenda package or its data.
     if old.is_some_and(|html| {
-        format!("{:x}", Sha256::digest(html.as_bytes()))
-            == "90b35fe676b3b60b61b5ce0feea3dfeab937c4bbb14583966b09e82d40ed3351"
+        let hash = format!("{:x}", Sha256::digest(html.as_bytes()));
+        matches!(
+            hash.as_str(),
+            "90b35fe676b3b60b61b5ce0feea3dfeab937c4bbb14583966b09e82d40ed3351"
+                | "278ae72862a63e883d7ee5854c3257182c190e2940035bd5cfc21a29cf9c3f32"
+        )
     }) {
         db.execute(
             "UPDATE workspace_plugins SET html=?1 WHERE id='agenda'",
@@ -148,21 +152,42 @@ pub(super) async fn workspace_agenda_tasks(
 ) -> Result<Option<crate::caldav::TaskLists>> {
     state
         .dispatch(false, move |db| {
-            if !load(db, "agenda")?.is_some_and(|package| package.html == bundled_agenda()) {
-                return Err("CalDAV tasks are available to the bundled Agenda.".into());
-            }
-            let Some(settings) = crate::caldav::settings(db, &account)? else {
+            if !agenda_connected(db, &account)? {
                 return Ok(None);
-            };
-            // Google's Calendar CalDAV interface does not expose Google Tasks.
-            if settings.google {
-                return Err(
-                    "Google Calendar’s CalDAV connection does not expose Google Tasks.".into(),
-                );
             }
             crate::caldav::client(db, &account)?.tasks().map(Some)
         })
         .await
+}
+
+#[tauri::command]
+pub(super) async fn change_workspace_agenda_task(
+    state: State<'_, Mailbox>,
+    account: String,
+    calendar: String,
+    change: crate::caldav::TaskChange,
+) -> Result<()> {
+    state
+        .dispatch(false, move |db| {
+            if !agenda_connected(db, &account)? {
+                return Err("Connect a CalDAV task list before editing tasks.".into());
+            }
+            crate::caldav::client(db, &account)?.change_task(&calendar, change)
+        })
+        .await
+}
+
+fn agenda_connected(db: &Connection, account: &str) -> Result<bool> {
+    if !load(db, "agenda")?.is_some_and(|package| package.html == bundled_agenda()) {
+        return Err("CalDAV tasks are available to the bundled Agenda.".into());
+    }
+    let Some(settings) = crate::caldav::settings(db, account)? else {
+        return Ok(false);
+    };
+    if settings.google {
+        return Err("Google Calendar’s CalDAV connection does not expose Google Tasks.".into());
+    }
+    Ok(true)
 }
 
 fn load(db: &Connection, id: &str) -> Result<Option<Package>> {

@@ -51,6 +51,7 @@
     value: Object.freeze({
       ready,
       agendaTasks: () => request('agenda.tasks'),
+      changeAgendaTask: (calendar, change) => request('agenda.changeTask', { calendar, change }),
       getState: () => request('storage.get'),
       setState: value => request('storage.set', value),
       onCommand(listener) { commands.add(listener); return () => commands.delete(listener); },

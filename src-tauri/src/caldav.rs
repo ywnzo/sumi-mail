@@ -40,9 +40,34 @@ pub struct Calendar {
 pub struct Task {
     title: String,
     list: String,
+    calendar: String,
+    resource: String,
+    etag: String,
+    editable: bool,
     due: Option<String>,
     due_zone: String,
     completed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum TaskChange {
+    Create {
+        id: String,
+        title: String,
+        day: Option<String>,
+    },
+    Edit {
+        resource: String,
+        etag: String,
+        title: Option<String>,
+        day: Option<String>,
+    },
+    Complete {
+        resource: String,
+        etag: String,
+        completed: bool,
+    },
 }
 
 #[derive(Serialize)]
@@ -397,13 +422,14 @@ impl DavClient {
     }
 
     pub fn tasks(&self) -> Result<TaskLists> {
-        const QUERY: &str = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO"/></C:comp-filter></C:filter></C:calendar-query>"#;
+        const QUERY: &str = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO"/></C:comp-filter></C:filter></C:calendar-query>"#;
         let mut result = TaskLists {
             tasks: Vec::new(),
+            lists: Vec::new(),
             skipped: 0,
         };
         let calendars = self.discover()?;
-        for calendar in calendars.iter().filter(|list| list.tasks) {
+        for calendar in calendars.into_iter().filter(|list| list.tasks) {
             let url = self.href(&self.origin, &calendar.url)?;
             let response = self.request(
                 "REPORT",
@@ -433,15 +459,32 @@ impl DavClient {
                         else {
                             continue;
                         };
-                        result.tasks.extend(
-                            components(&unfold(data), "VTODO")
-                                .iter()
-                                .filter_map(|item| read_task(item, &calendar.name)),
-                        );
+                        let Some(resource) = child(response, DAV, "href")
+                            .and_then(|node| node.text())
+                            .and_then(|href| self.object_resource(&calendar.url, href).ok())
+                        else {
+                            continue;
+                        };
+                        let etag = prop(response, DAV, "getetag")
+                            .and_then(|node| node.text())
+                            .unwrap_or_default();
+                        let lines = unfold(data);
+                        let components = components(&lines, "VTODO");
+                        let editable =
+                            calendar.writable && strong_task_etag(etag) && components.len() == 1;
+                        result.tasks.extend(components.iter().filter_map(|item| {
+                            let mut task = read_task(item, &calendar.name)?;
+                            task.calendar.clone_from(&calendar.url);
+                            task.resource = resource.to_string();
+                            task.etag = etag.into();
+                            task.editable = editable && task.editable;
+                            Some(task)
+                        }));
                         if result.tasks.len() > 10_000 {
                             return Err("The CalDAV account has more than 10,000 tasks.".into());
                         }
                     }
+                    result.lists.push(calendar);
                 }
                 Err(_) => result.skipped += 1,
             }
@@ -456,7 +499,79 @@ impl DavClient {
         Ok(result)
     }
 
-    fn event_resource(&self, calendar: &str, resource: &str) -> Result<Url> {
+    pub fn change_task(&self, calendar: &str, change: TaskChange) -> Result<()> {
+        let calendar_url = self.href(&self.origin, calendar)?;
+        if !self
+            .discover()?
+            .into_iter()
+            .any(|list| list.tasks && list.writable && list.url == calendar_url.as_str())
+        {
+            return Err("Choose a writable CalDAV task list.".into());
+        }
+        match change {
+            TaskChange::Create { id, title, day } => {
+                let uid = uuid::Uuid::parse_str(&id).map_err(|_| "Invalid new task identifier.")?;
+                let resource = format!("{}/{}.ics", calendar_url.path().trim_end_matches('/'), uid);
+                let url = self.object_resource(calendar, &resource)?;
+                let source = format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Sumi//CalDAV//EN\r\nBEGIN:VTODO\r\nUID:{uid}\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR\r\n");
+                let document = change_task_document(&source, Some(&title), day.as_deref(), None)?;
+                self.put_task(&url, &document, ("if-none-match", "*"))
+            }
+            TaskChange::Edit {
+                resource,
+                etag,
+                title,
+                day,
+            } => {
+                let url = self.object_resource(calendar, &resource)?;
+                let source = self.load_task(&url, &etag)?;
+                let document =
+                    change_task_document(&source, title.as_deref(), day.as_deref(), None)?;
+                self.put_task(&url, &document, ("if-match", &etag))
+            }
+            TaskChange::Complete {
+                resource,
+                etag,
+                completed,
+            } => {
+                let url = self.object_resource(calendar, &resource)?;
+                let source = self.load_task(&url, &etag)?;
+                let document = change_task_document(&source, None, None, Some(completed))?;
+                self.put_task(&url, &document, ("if-match", &etag))
+            }
+        }
+    }
+
+    fn load_task(&self, url: &Url, etag: &str) -> Result<String> {
+        if !strong_task_etag(etag) {
+            return Err(
+                "The task needs a server version before it can be edited. Refresh Agenda.".into(),
+            );
+        }
+        let response = task_response(self.request("GET", url, None, &[("if-match", etag)])?)?;
+        if response
+            .headers()
+            .get("etag")
+            .and_then(|header| header.to_str().ok())
+            .is_some_and(|remote| remote != etag)
+        {
+            return Err("This task changed on the server. Refresh Agenda and try again.".into());
+        }
+        response_text(response)
+    }
+
+    fn put_task(&self, url: &Url, document: &str, condition: (&str, &str)) -> Result<()> {
+        let response = self.request(
+            "PUT",
+            url,
+            Some(document),
+            &[("content-type", "text/calendar; charset=utf-8"), condition],
+        )?;
+        task_response(response)?;
+        Ok(())
+    }
+
+    fn object_resource(&self, calendar: &str, resource: &str) -> Result<Url> {
         let base = self.href(&self.origin, calendar)?;
         let url = self.href(&base, resource)?;
         let prefix = format!("{}/", base.path().trim_end_matches('/'));
@@ -466,7 +581,7 @@ impl DavClient {
             || path.to_ascii_lowercase().contains("%2f")
             || path.to_ascii_lowercase().contains("%5c")
         {
-            return Err("The event address is outside the selected calendar.".into());
+            return Err("The item address is outside the selected calendar.".into());
         }
         Ok(url)
     }
@@ -515,7 +630,7 @@ impl DavClient {
     }
 
     pub fn series(&self, calendar: &str, resource: &str, etag: &str) -> Result<Event> {
-        let url = self.event_resource(calendar, resource)?;
+        let url = self.object_resource(calendar, resource)?;
         let text = self.load_editable(&url, etag, true)?;
         read_event(&vevents(&unfold(&text))[0], resource, etag)
             .ok_or_else(|| "The calendar series has no usable start date.".into())
@@ -525,7 +640,7 @@ impl DavClient {
         validate_event(&event)?;
         let calendar_url = self.href(&self.origin, calendar)?;
         let (url, source, conditional) = if let Some(resource) = &event.resource {
-            let url = self.event_resource(calendar, resource)?;
+            let url = self.object_resource(calendar, resource)?;
             let etag = event.etag.as_deref().unwrap_or_default();
             let source = self.load_editable(&url, etag, event.series)?;
             (url, source, ("if-match", etag))
@@ -557,7 +672,7 @@ impl DavClient {
         etag: &str,
         series: bool,
     ) -> Result<()> {
-        let url = self.event_resource(calendar, resource)?;
+        let url = self.object_resource(calendar, resource)?;
         self.load_editable(&url, etag, series)?;
         success(self.request("DELETE", &url, None, &[("if-match", etag)])?)?;
         Ok(())
@@ -713,6 +828,7 @@ fn unescape(value: &str) -> String {
 #[derive(Serialize)]
 pub struct TaskLists {
     tasks: Vec<Task>,
+    lists: Vec<Calendar>,
     skipped: usize,
 }
 
@@ -743,12 +859,180 @@ fn read_task(lines: &[&str], list: &str) -> Option<Task> {
             .filter(|title: &String| !title.trim().is_empty())
             .unwrap_or_else(|| "Untitled task".into()),
         list: list.into(),
+        calendar: String::new(),
+        resource: String::new(),
+        etag: String::new(),
+        editable: standalone_task(lines),
         due: due.map(|(_, value)| value.chars().take(32).collect()),
         due_zone,
         completed: status.eq_ignore_ascii_case("COMPLETED")
             || prop("COMPLETED").is_some()
             || prop("PERCENT-COMPLETE").is_some_and(|(_, value)| value.trim() == "100"),
     })
+}
+
+fn standalone_task(lines: &[&str]) -> bool {
+    lines.iter().any(|line| property_name(line) == "UID")
+        && !lines.iter().any(|line| {
+            matches!(
+                property_name(line).as_str(),
+                "RRULE" | "RDATE" | "EXDATE" | "EXRULE" | "RECURRENCE-ID"
+            )
+        })
+        && !lines
+            .iter()
+            .any(|line| line.eq_ignore_ascii_case("STATUS:CANCELLED"))
+}
+
+fn strong_task_etag(etag: &str) -> bool {
+    etag.len() <= 512
+        && etag
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .is_some_and(|value| value.bytes().all(|byte| matches!(byte, b'!' | b'#'..=b'~')))
+}
+
+fn task_response(response: Response) -> Result<Response> {
+    if matches!(response.status().as_u16(), 409 | 412) {
+        return Err(
+            "The task version conflicts with the server. Refresh Agenda before trying again."
+                .into(),
+        );
+    }
+    success(response)
+}
+
+fn change_task_document(
+    source: &str,
+    title: Option<&str>,
+    day: Option<&str>,
+    completed: Option<bool>,
+) -> Result<String> {
+    let source = unfold(source);
+    let tasks = components(&source, "VTODO");
+    if !source
+        .first()
+        .is_some_and(|line| line.eq_ignore_ascii_case("BEGIN:VCALENDAR"))
+        || tasks.len() != 1
+        || !standalone_task(&tasks[0])
+    {
+        return Err(
+            "Recurring, cancelled, and combined task resources can only be viewed in Agenda."
+                .into(),
+        );
+    }
+    let properties = &tasks[0];
+    let timestamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+    let mut updates = vec![
+        format!("DTSTAMP:{timestamp}"),
+        format!("LAST-MODIFIED:{timestamp}"),
+    ];
+    let mut replace = vec!["DTSTAMP", "LAST-MODIFIED"];
+    if let Some(title) = title {
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > 500 || title.chars().any(char::is_control) {
+            return Err("Enter a task title of up to 500 characters.".into());
+        }
+        replace.push("SUMMARY");
+        updates.push(format!("SUMMARY:{}", escape_text(title)));
+    }
+    if let Some(day) = day {
+        replace.extend(["DUE", "DURATION"]);
+        if !day.is_empty() {
+            updates.push(task_due(properties, day)?);
+        } else if components(&source, "VALARM").iter().flatten().any(|line| {
+            let parameters = line.split_once(':').map_or("", |(key, _)| key);
+            property_name(line) == "TRIGGER"
+                && parameters.split(';').any(|part| {
+                    part.split_once('=').is_some_and(|(key, value)| {
+                        key.eq_ignore_ascii_case("RELATED")
+                            && value.trim_matches('"').eq_ignore_ascii_case("END")
+                    })
+                })
+        }) {
+            return Err("This task’s reminder needs a due date.".into());
+        }
+    }
+    if let Some(completed) = completed {
+        replace.extend(["STATUS", "PERCENT-COMPLETE", "COMPLETED"]);
+        if completed {
+            updates.extend([
+                "STATUS:COMPLETED".into(),
+                "PERCENT-COMPLETE:100".into(),
+                format!("COMPLETED:{timestamp}"),
+            ]);
+        } else {
+            updates.extend(["STATUS:NEEDS-ACTION".into(), "PERCENT-COMPLETE:0".into()]);
+        }
+    }
+    let mut output = Vec::new();
+    let mut depth = 0usize;
+    for line in source {
+        if line.eq_ignore_ascii_case("BEGIN:VTODO") && depth == 0 {
+            depth = 1;
+            output.push(line);
+            output.append(&mut updates);
+            continue;
+        }
+        if depth == 1 && replace.contains(&property_name(&line).as_str()) {
+            continue;
+        }
+        if depth > 0 {
+            let upper = line.to_ascii_uppercase();
+            if upper.starts_with("BEGIN:") {
+                depth += 1;
+            }
+            if upper.starts_with("END:") {
+                depth -= 1;
+            }
+        }
+        output.push(line);
+    }
+    Ok(fold_calendar_lines(&output))
+}
+
+fn task_due(properties: &[&str], date: &str) -> Result<String> {
+    let Some(date) = NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .ok()
+        .filter(|day| {
+            day.format("%Y-%m-%d").to_string() == date
+                && date.len() == 10
+                && !date.starts_with("0000")
+        })
+    else {
+        return Err("Choose a valid due date.".into());
+    };
+    let day = date.format("%Y%m%d").to_string();
+    let property = |name| {
+        properties
+            .iter()
+            .find(|line| property_name(line) == name)
+            .and_then(|line| line.split_once(':'))
+    };
+    let start = property("DTSTART");
+    // Preserve the time, timezone, and parameters of a timed due date.
+    let (params, value) = match property("DUE").or(start) {
+        Some((key, raw)) if raw.len() > 8 => {
+            let suffix = raw
+                .get(8..)
+                .filter(|suffix| suffix.starts_with('T'))
+                .ok_or("The task’s existing due time is invalid.")?;
+            let params = key.split_once(';').map_or("", |(_, parameters)| parameters);
+            (
+                if params.is_empty() {
+                    String::new()
+                } else {
+                    format!(";{params}")
+                },
+                day + suffix,
+            )
+        }
+        _ => (";VALUE=DATE".into(), day),
+    };
+    if start.is_some_and(|(_, start)| start.len() == value.len() && value.as_str() <= start) {
+        return Err("The due date must be after the task’s start.".into());
+    }
+    Ok(format!("DUE{params}:{value}"))
 }
 
 fn read_event(lines: &[&str], resource: &str, etag: &str) -> Option<Event> {
@@ -879,8 +1163,12 @@ fn write_event(source: &str, event: &EventInput) -> String {
             result.push(line);
         }
     }
+    fold_calendar_lines(&result)
+}
+
+fn fold_calendar_lines(lines: &[String]) -> String {
     let mut text = String::new();
-    for mut line in result.iter().map(String::as_str) {
+    for mut line in lines.iter().map(String::as_str) {
         let mut budget = 75;
         while line.len() > budget {
             let split = line.floor_char_boundary(budget);
@@ -1260,10 +1548,10 @@ BEGIN:VEVENT"
             .href(&client.origin, "http://calendar.test/")
             .is_err());
         assert!(client
-            .event_resource("/dav/calendar/", "/dav/calendar/event.ics")
+            .object_resource("/dav/calendar/", "/dav/calendar/event.ics")
             .is_ok());
         assert!(client
-            .event_resource("/dav/calendar/", "/dav/other/event.ics")
+            .object_resource("/dav/calendar/", "/dav/other/event.ics")
             .is_err());
     }
 }
@@ -1271,6 +1559,37 @@ BEGIN:VEVENT"
 #[cfg(test)]
 mod task_tests {
     use super::*;
+
+    #[test]
+    fn editing_preserves_timed_due_dates_and_completion_preserves_alarm_fields() {
+        let source = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VTODO\nUID:one\nSUMMARY:Old\nDESCRIPTION:Keep this\nDUE;TZID=Europe/Prague:20261215T161500\nBEGIN:VALARM\nDESCRIPTION:Keep alarm\nTRIGGER:-PT15M\nEND:VALARM\nEND:VTODO\nEND:VCALENDAR\n";
+        let edited =
+            change_task_document(source, Some("Plan, then ship"), Some("2026-12-17"), None)
+                .unwrap();
+        assert!(edited.contains("SUMMARY:Plan\\, then ship\r\n"));
+        assert!(edited.contains("DUE;TZID=Europe/Prague:20261217T161500\r\n"));
+        let done = change_task_document(&edited, None, None, Some(true)).unwrap();
+        assert!(done.contains("STATUS:COMPLETED\r\n"));
+        assert!(done.contains("PERCENT-COMPLETE:100\r\n"));
+        assert!(done.contains("COMPLETED:"));
+        assert!(done.contains("DESCRIPTION:Keep this\r\n"));
+        assert!(done.contains("DESCRIPTION:Keep alarm\r\n"));
+        let reopened = change_task_document(&done, None, None, Some(false)).unwrap();
+        assert!(reopened.contains("STATUS:NEEDS-ACTION\r\n"));
+        assert!(!reopened.contains("\r\nCOMPLETED:"));
+        assert!(reopened.contains("UID:one\r\n"));
+    }
+
+    #[test]
+    fn recurring_tasks_and_unversioned_writes_are_rejected() {
+        let source =
+            "BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:one\nRRULE:FREQ=DAILY\nEND:VTODO\nEND:VCALENDAR\n";
+        assert!(change_task_document(source, None, None, Some(true)).is_err());
+        assert!(!strong_task_etag("*"));
+        assert!(!strong_task_etag(r#"W/"abc""#));
+        assert!(!strong_task_etag(r#""abc", "def""#));
+        assert!(strong_task_etag(r#""abc""#));
+    }
 
     #[test]
     fn discovery_distinguishes_event_calendars_and_task_lists() {

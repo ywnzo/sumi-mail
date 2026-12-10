@@ -151,12 +151,19 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
   }
 
   async function request(target, method, value) {
-    if (method === 'agenda.tasks') {
+    if (method === 'agenda.tasks' || method === 'agenda.changeTask') {
       if (target.id !== 'agenda' || !find(target.id)?.bundledAgenda) {
         throw new Error('CalDAV tasks are available to the bundled Agenda.');
       }
       const current = account();
-      return current && current !== 'demo' ? call('workspace_agenda_tasks', { account: current }) : null;
+      if (method === 'agenda.tasks') {
+        return current && current !== 'demo' ? call('workspace_agenda_tasks', { account: current }) : null;
+      }
+      if (!current || current === 'demo') throw new Error('Connect a CalDAV task list before editing tasks.');
+      if (typeof value?.calendar !== 'string' || value.calendar.length > 4096 || typeof value.change !== 'object') {
+        throw new Error('Invalid CalDAV task update.');
+      }
+      return call('change_workspace_agenda_task', { account: current, calendar: value.calendar, change: value.change });
     }
     if (method === 'storage.get') return call('read_workspace_plugin_state', { id: target.id });
     if (method === 'storage.set') {
