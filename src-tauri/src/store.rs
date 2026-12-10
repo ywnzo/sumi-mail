@@ -206,6 +206,7 @@ pub fn initialize(db: &mut Connection) -> rusqlite::Result<()> {
          );",
     )?;
     crate::notifications::initialize(db)?;
+    crate::domain_logos::initialize(db)?;
     let tx = db.transaction()?;
     if tx.execute(
         "INSERT OR IGNORE INTO metadata VALUES ('mail_search_seeded', '1')",
@@ -365,6 +366,8 @@ pub fn image_sender(db: &Connection, id: &str) -> Result<Option<(String, String)
 pub struct AvatarSnapshot {
     photos: HashMap<String, String>,
     logos: HashMap<String, String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    domains: HashMap<String, String>,
 }
 
 pub fn avatars(db: &mut Connection, account: &str) -> Result<AvatarSnapshot> {
@@ -381,8 +384,13 @@ pub fn avatars(db: &mut Connection, account: &str) -> Result<AvatarSnapshot> {
          WHERE messages.account=?1 AND png IS NOT NULL AND folder IN ('inbox', 'archive')",
         account,
     )?;
+    let domains = crate::domain_logos::images(&tx, account)?;
     tx.commit().map_err(db_error)?;
-    Ok(AvatarSnapshot { photos, logos })
+    Ok(AvatarSnapshot {
+        photos,
+        logos,
+        domains,
+    })
 }
 
 fn avatar_images(db: &Connection, sql: &str, account: &str) -> Result<HashMap<String, String>> {

@@ -333,8 +333,18 @@
               <button type="button" class="button" data-action="add-account"><span data-icon="plus" aria-hidden="true"></span> Add email account</button>
               <button type="button" class="button" id="settings-calendar" data-action="settings-calendar" hidden><span data-icon="calendar" aria-hidden="true"></span> Calendar connection</button>
             </div>
+            <form id="domain-logo-settings" hidden>
+              <fieldset id="domain-logo-fields" disabled>
+                <legend>Sender logos</legend>
+                <label for="published-domain-logos"><input id="published-domain-logos" type="checkbox" aria-describedby="published-domain-logos-help"> Look up published domain logos</label>
+                <p class="settings-note" id="published-domain-logos-help">Sends sender domains to Cloudflare DNS and downloads logos from their published hosts.</p>
+                <label for="google-domain-logos"><input id="google-domain-logos" type="checkbox" aria-describedby="google-domain-logos-help"> Use Google Favicons</label>
+                <p class="settings-note" id="google-domain-logos-help">Sends sender domains to Google to find website icons.</p>
+              </fieldset>
+              <p id="domain-logo-status" class="form-status" role="status"></p>
+            </form>
             <form id="bimi-settings" hidden>
-              <h3>Inbox brand logos</h3>
+              <h3>Verified BIMI logos</h3>
               <label for="bimi-receiver">Receiving server’s authentication hostname</label>
               <p id="bimi-help">Use the hostname from your email administrator. Your mail provider must verify and deliver BIMI logos.</p>
               <div class="bimi-input">

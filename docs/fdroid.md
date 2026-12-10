@@ -10,7 +10,7 @@ The [Apache License 2.0](../LICENSE) applies to Sumi's original source and artwo
 
 The checked-in Gradle wrapper JAR matches an [official Gradle wrapper checksum](https://gradle.org/release-checksums/) published for 9.6.1. The wrapper properties pin and verify the Gradle 9.9.2 distribution used for the build.
 
-The Android app uses standard IMAP, SMTP and HTTPS CalDAV. The OpenAI API assistant is optional and requires a separately supplied API key. Disclose this service to reviewers for an [anti-feature assessment](https://f-droid.org/docs/Anti-Features/). The core mail and calendar features work independently of it.
+The Android app uses standard IMAP, SMTP and HTTPS CalDAV. The OpenAI API assistant is optional and requires a separately supplied API key. Disclose this service to reviewers for an [anti-feature assessment](https://f-droid.org/docs/Anti-Features/). The core mail and calendar features work independently of it. Optional sender logos send domains to Cloudflare DNS and published image hosts, with a separate opt-in for Google Favicons.
 
 ## Build and submit
 
@@ -30,6 +30,6 @@ Sumi is an IMAP and SMTP email client with offline search, configurable swipe ac
 - License — Apache-2.0
 - Signed APKs — https://github.com/ywnzo/sumi-mail/releases
 - Build instructions and listing metadata — `docs/fdroid.md` and `fastlane/metadata/android/en-US` in the source repository
-- Optional network service — The mail assistant uses the OpenAI API with a user-supplied key. Mail, local search and CalDAV work without it.
+- Optional network services — The mail assistant uses the OpenAI API with a user-supplied key. Sender logos use Cloudflare DNS and published image hosts, with a separate opt-in for Google Favicons.
 
 I maintain the upstream project and approve its inclusion in F-Droid. I'd like to pursue a reproducible build using the existing Sumi signing certificate so people can update their GitHub installs through F-Droid.

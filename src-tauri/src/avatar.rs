@@ -175,9 +175,6 @@ pub fn bimi_thumbnail(headers: &[u8], receiver: &str) -> Option<Vec<u8>> {
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect::<Vec<_>>();
     let svg = STANDARD.decode(encoded).ok()?;
-    if svg.len() > MAX_SVG_BYTES {
-        return None;
-    }
     if let Some(hash) = hash {
         if hash.len() < 8 || !format!("{:x}", Sha256::digest(&svg)).ends_with(&hash) {
             return None;
@@ -186,7 +183,10 @@ pub fn bimi_thumbnail(headers: &[u8], receiver: &str) -> Option<Vec<u8>> {
     svg_thumbnail(std::str::from_utf8(&svg).ok()?)
 }
 
-fn svg_thumbnail(svg: &str) -> Option<Vec<u8>> {
+pub(crate) fn svg_thumbnail(svg: &str) -> Option<Vec<u8>> {
+    if svg.len() > MAX_SVG_BYTES {
+        return None;
+    }
     let document = roxmltree::Document::parse(svg).ok()?;
     let root = document.root_element();
     let namespace = Some("http://www.w3.org/2000/svg");

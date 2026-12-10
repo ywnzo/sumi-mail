@@ -86,3 +86,17 @@ test('reply all appears immediately after reply only when there are extra recipi
     globalThis.document = old;
   }
 });
+
+test('cached domain logos cover multiple senders without overriding trusted avatars', async () => {
+  const { messageAvatar } = await import('../src/render.js');
+  const domainLogo = 'data:image/png;base64,YnJhbmQ=';
+  const verified = 'data:image/png;base64,YmltaQ==';
+  const avatars = { photos: {}, logos: { verified }, domains: { 'example.com': domainLogo } };
+  const message = { id: 'one', folder: 'inbox', address: 'Jana@EXAMPLE.COM' };
+  assert.equal(messageAvatar(message, avatars), domainLogo);
+  assert.equal(messageAvatar({ ...message, address: 'petr@example.com' }, avatars), domainLogo);
+  assert.equal(messageAvatar({ ...message, id: 'verified' }, avatars), verified);
+  assert.equal(messageAvatar({ ...message, address: 'user@evil.example.com' }, avatars), '');
+  assert.equal(messageAvatar({ ...message, folder: 'drafts' }, avatars), '');
+  assert.equal(messageAvatar(message, { ...avatars, domains: { 'example.com': 'https://example.com/logo.png' } }), '');
+});

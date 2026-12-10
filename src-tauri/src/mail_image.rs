@@ -93,12 +93,22 @@ fn public_addresses(url: &Url) -> Option<Vec<SocketAddr>> {
 }
 
 pub fn download(initial: &str) -> Result<String, String> {
+    let bytes = download_bytes(initial, MAX_IMAGE_BYTES, None)?;
+    data_image(&bytes).ok_or_else(|| ERROR.into())
+}
+
+pub(crate) fn download_bytes(
+    initial: &str,
+    limit: usize,
+    accept: Option<&str>,
+) -> Result<Vec<u8>, String> {
     let mut url = remote_url(initial).ok_or(ERROR)?;
     for _ in 0..4 {
         let host = url.host_str().ok_or(ERROR)?;
         let addresses = public_addresses(&url).ok_or(ERROR)?;
         let mut builder = Client::builder()
             .no_proxy()
+            .referer(false)
             .https_only(true)
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(3))
@@ -107,7 +117,11 @@ pub fn download(initial: &str) -> Result<String, String> {
             builder = builder.resolve_to_addrs(host, &addresses);
         }
         let client = builder.build().map_err(|_| ERROR)?;
-        let response = client.get(url.clone()).send().map_err(|_| ERROR)?;
+        let mut request = client.get(url.clone());
+        if let Some(accept) = accept {
+            request = request.header(reqwest::header::ACCEPT, accept);
+        }
+        let response = request.send().map_err(|_| ERROR)?;
         if response.status().is_redirection() {
             let location = response
                 .headers()
@@ -122,16 +136,18 @@ pub fn download(initial: &str) -> Result<String, String> {
         if !response.status().is_success()
             || response
                 .content_length()
-                .is_some_and(|size| size > MAX_IMAGE_BYTES as u64)
+                .is_some_and(|size| size > limit as u64)
         {
             return Err(ERROR.into());
         }
         let mut bytes = Vec::new();
         response
-            .take(MAX_IMAGE_BYTES as u64 + 1)
+            .take(limit as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| ERROR)?;
-        return data_image(&bytes).ok_or_else(|| ERROR.into());
+        return (bytes.len() <= limit)
+            .then_some(bytes)
+            .ok_or_else(|| ERROR.into());
     }
     Err(ERROR.into())
 }

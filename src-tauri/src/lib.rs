@@ -5,6 +5,7 @@ mod avatar;
 mod caldav;
 mod contacts;
 mod credentials;
+mod domain_logos;
 mod mail_html;
 mod mail_image;
 mod notifications;
@@ -477,6 +478,29 @@ async fn set_contact_photo(
                 })
                 .transpose()?;
             store::set_contact_photo(db, &id, png.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn get_domain_logo_preferences(
+    state: State<'_, Mailbox>,
+    account: String,
+) -> Result<domain_logos::LogoPreferences> {
+    state
+        .dispatch(false, move |db| domain_logos::preferences(db, &account))
+        .await
+}
+
+#[tauri::command]
+async fn set_domain_logo_preferences(
+    state: State<'_, Mailbox>,
+    account: String,
+    preferences: domain_logos::LogoPreferences,
+) -> Result<()> {
+    state
+        .dispatch(false, move |db| {
+            domain_logos::save_preferences(db, &account, preferences)
         })
         .await
 }
@@ -1248,6 +1272,41 @@ fn prepare_file(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
+fn domain_logo_monitor(mailbox: Mailbox, app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        use std::{collections::HashMap, time::Instant};
+
+        let mut recent = HashMap::<String, (Instant, Vec<String>)>::new();
+        loop {
+            let mut more = false;
+            if let Ok(db) = mailbox.open() {
+                let accounts = domain_logos::enabled_accounts(&db).unwrap_or_default();
+                recent.retain(|account, _| accounts.contains(account));
+                for account in accounts {
+                    if recent
+                        .get(&account)
+                        .is_none_or(|(loaded, _)| loaded.elapsed() >= Duration::from_secs(180))
+                    {
+                        if let Ok(updated) = domain_logos::recent_domains(&db, &account) {
+                            recent.insert(account.clone(), (Instant::now(), updated));
+                        }
+                    }
+                    let Some((_, domains)) = recent.get(&account) else {
+                        continue;
+                    };
+                    if let Ok((changed, pending)) = domain_logos::refresh(&db, &account, domains) {
+                        if changed {
+                            let _ = app.emit_to("main", "sumi-domain-logos-refreshed", &account);
+                        }
+                        more |= pending;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(if more { 1 } else { 15 }));
+        }
+    });
+}
+
 fn inbox_monitor(mailbox: Mailbox, app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(180));
@@ -1481,6 +1540,7 @@ pub fn run() {
             };
             app.manage(mailbox.clone());
             inbox_monitor(mailbox.clone(), app.handle().clone());
+            domain_logo_monitor(mailbox.clone(), app.handle().clone());
             backfill(mailbox);
             #[cfg(desktop)]
             if let Err(error) = install_tray(app) {
@@ -1550,6 +1610,8 @@ pub fn run() {
             list_messages,
             list_avatars,
             set_contact_photo,
+            get_domain_logo_preferences,
+            set_domain_logo_preferences,
             get_bimi_receiver,
             set_bimi_receiver,
             get_message_html,

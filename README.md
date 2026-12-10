@@ -62,9 +62,11 @@ The system tray has **Open Sumi** and **Quit Sumi**. Closing the window keeps in
 
 ### Inbox photos and logos
 
-The message’s three-dot menu lets you choose, replace, or remove a local photo for its sender. Sumi caches a small PNG for that address in the selected mailbox. For messages without a contact photo, Sumi uses a verified BIMI thumbnail when available and falls back to initials.
+The message’s three-dot menu lets you choose, replace, or remove a local photo for its sender. Sumi caches a small PNG for that address in the selected mailbox. Sumi uses contact photos first, followed by verified BIMI, published domain logos, website icons, and initials. The inbox and message header share these avatars.
 
-Under **Settings → Inbox brand logos**, enter your receiving server’s authentication service hostname if your provider or administrator supplies one. This requires a receiver that validates BIMI, strips externally supplied BIMI and matching Authentication-Results headers, and embeds the verified SVG in a BIMI-Indicator header. Sumi validates the receiver, sender domain, and any supplied indicator hash, then rasterizes the indicator during mailbox sync. Sumi never fetches a sender’s logo URL. Providers that only expose logos in their own webmail will still show initials in Sumi.
+Under **Settings → Accounts → Verified BIMI logos**, enter your receiving server’s authentication service hostname if your provider or administrator supplies one. This requires a receiver that validates BIMI, strips externally supplied BIMI and matching Authentication-Results headers, and embeds the verified SVG in a BIMI-Indicator header. Sumi validates the receiver, sender domain, and any supplied indicator hash, then rasterizes the indicator during mailbox sync.
+
+Under **Settings → Accounts → Sender logos**, enable **Look up published domain logos** to query Cloudflare DNS and fetch logos from the published hosts. **Use Google Favicons** separately opts in to sending sender domains to Google for website icons. Both are off by default. These images are decorative. Sumi checks recent inbox and archive domains in the background and caches logos and misses for six hours.
 
 ### Mail assistant
 

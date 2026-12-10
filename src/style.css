@@ -213,6 +213,7 @@ kbd { border: 1px solid var(--line-strong); background: var(--panel); border-rad
 .show-images { min-height: 25px; padding: 3px 7px; font-size: 11px; }
 .show-images svg { width: 13px; height: 13px; }
 .letter-sender { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-top: 2px; }
+.letter-avatar { position: relative; align-self: center; overflow: hidden; width: 22px; height: 22px; font-size: 10px; }
 .letter-sender strong { min-width: 0; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .letter-sender small { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 11px; }
 .letter-tag { display: inline-flex; align-items: center; white-space: nowrap; color: var(--muted); font-size: 10px; }
@@ -846,6 +847,11 @@ label:has(input:is([type="checkbox"], [type="radio"]):focus-visible) {
 .settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .settings-note { color: var(--muted); font-size: 12px; }
 #settings .form-status { margin-inline: 0; }
+#domain-logo-fields { border: 0; padding: 0; margin: 14px 0 0; min-inline-size: 0; }
+#domain-logo-fields legend { font-weight: 650; }
+#domain-logo-fields label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+#domain-logo-fields .settings-note { margin: 0 0 3px 22px; }
+#domain-logo-status:empty { display: none; }
 #settings #ai-settings-save { margin-top: 8px; }
 @media (forced-colors: active) {
   .settings-tabs [role="tab"]:focus-visible { outline: 1px solid Highlight; outline-offset: -2px; }

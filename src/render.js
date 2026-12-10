@@ -121,7 +121,9 @@ export function messageAvatar(message, avatars) {
   const sender = senderKey(message.address);
   const photo = Object.hasOwn(avatars.photos, sender) ? avatars.photos[sender] : '';
   const logo = Object.hasOwn(avatars.logos, message.id) ? avatars.logos[message.id] : '';
-  const source = photo || logo;
+  const domain = sender.slice(sender.lastIndexOf('@') + 1);
+  const domainLogo = avatars.domains && Object.hasOwn(avatars.domains, domain) ? avatars.domains[domain] : '';
+  const source = photo || logo || domainLogo;
   return /^data:image\/png;base64,[a-z0-9+/]+=*$/i.test(source) ? source : '';
 }
 
@@ -153,8 +155,13 @@ function messageRowView(message) {
 function updateAvatar(entry, source) {
   if (entry.avatar === source) return;
   entry.avatar = source;
-  const avatar = entry.node.querySelector('.avatar');
-  avatar.querySelector('img')?.remove();
+  setAvatarImage(entry.node.querySelector('.avatar'), source);
+}
+
+function setAvatarImage(avatar, source) {
+  const previous = avatar.querySelector('img');
+  if (previous?.getAttribute('src') === source) return;
+  previous?.remove();
   if (!source) return;
   const photo = document.createElement('img');
   photo.className = 'avatar-photo';
@@ -219,6 +226,11 @@ function renderMessageRows(messages, state) {
   renderedRows = next;
 }
 
+export function renderReaderAvatar(message, avatars) {
+  const avatar = $('letter-avatar');
+  if (avatar && message) setAvatarImage(avatar, messageAvatar(message, avatars));
+}
+
 const sizeLabel = size => size < 1024 ? `${size} B` : size < 1024 ** 2 ? `${Math.round(size / 1024)} KB` : `${(size / 1024 ** 2).toFixed(1)} MB`;
 
 export function renderReader(message, index, length, replaceBody = true, accountAddress = '') {
@@ -267,6 +279,7 @@ export function renderReader(message, index, length, replaceBody = true, account
       </div>
       <div class="letter-meta">
         <div class="letter-sender">
+          ${['sent', 'drafts'].includes(message.folder) ? '' : `<span class="avatar letter-avatar" id="letter-avatar" aria-hidden="true">${escape(initials(name))}</span>`}
           <strong>${escape(name)}</strong>
           <small title="${escape(message.address)}">${message.to ? `To ${escape(message.to === 'hana@example.com' ? 'me' : message.to)}` : escape(message.address)}${message.cc ? ` · Cc ${escape(message.cc)}` : ''}${message.bcc && ['sent', 'drafts'].includes(message.folder) ? ` · Bcc ${escape(message.bcc)}` : ''}</small>
           ${message.label ? `<span class="letter-tag">${labelDot(message.label)}${escape(message.label)}</span>` : ''}

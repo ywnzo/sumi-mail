@@ -19,7 +19,7 @@ import { canSelectMessage, selectionRange, moveSelection } from './message-selec
 import { reconcileMessageMove, swipeActionFor, swipeChoices } from './message-operations.js';
 import { initMessageSwipe } from './message-swipe.js';
 import { createMailAssistant, initAssistantSettings, initComposerAssistant } from './assistant.js';
-import { $, escape, folders, labels, iconButton, renderNavigation, renderList, renderReader, senderKey } from './render.js';
+import { $, escape, folders, labels, iconButton, renderNavigation, renderList, renderReader, renderReaderAvatar, senderKey } from './render.js';
 
 const demo = { id: 'demo', name: 'Hana Mori', email: 'hana@example.com' };
 const disconnected = { id: '', name: 'No account connected', email: '' };
@@ -312,6 +312,7 @@ function render() {
     lastContent = message ?? null;
     formattedReader.select(message);
   }
+  renderReaderAvatar(message, state.avatars);
   renderContactActions(message);
   const syncButton = document.querySelector('[data-action="sync"]');
   const syncing = state.syncing.has(state.account.id);
@@ -346,6 +347,7 @@ async function reloadAvatars(account) {
   if (state.account.id !== account || request !== avatarRequest) return;
   state.avatars = avatars;
   renderList(state, visibleMessages());
+  renderReaderAvatar(lastContent, avatars);
   renderContactActions(lastContent);
 }
 
@@ -354,9 +356,11 @@ async function saveContactPhoto(message, content) {
   if (state.account.id === message.account) await reloadAvatars(message.account);
 }
 
-$('message-list').addEventListener('error', event => {
-  if (event.target.classList?.contains('avatar-photo')) event.target.remove();
-}, true);
+for (const container of [$('message-list'), $('reader-content')]) {
+  container.addEventListener('error', event => {
+    if (event.target.classList?.contains('avatar-photo')) event.target.remove();
+  }, true);
+}
 
 $('contact-photo-file').addEventListener('change', async event => {
   const target = photoTarget;
@@ -645,6 +649,54 @@ function renderAccounts() {
     ${account.id === 'demo' ? '' : iconButton('remove-account', 'close', 'Disconnect account', `data-value="${escape(account.id)}"`)}
   </div>`).join('');
 }
+
+const domainLogoForm = $('domain-logo-settings');
+const domainLogoFields = $('domain-logo-fields');
+const domainLogoStatus = $('domain-logo-status');
+const publishedDomainLogos = $('published-domain-logos');
+const googleDomainLogos = $('google-domain-logos');
+let loadedDomainLogoPreferences;
+
+function showDomainLogoPreferences(preferences) {
+  loadedDomainLogoPreferences = preferences;
+  publishedDomainLogos.checked = preferences.published;
+  googleDomainLogos.checked = preferences.google;
+}
+
+async function loadDomainLogoSettings() {
+  const account = state.account.id;
+  domainLogoForm.hidden = !native || !account || account === 'demo';
+  if (domainLogoForm.hidden) return;
+  domainLogoFields.disabled = true;
+  domainLogoStatus.textContent = '';
+  try {
+    const preferences = await call('get_domain_logo_preferences', { account });
+    if (state.account.id !== account) return;
+    showDomainLogoPreferences(preferences);
+    domainLogoFields.disabled = false;
+  } catch (error) {
+    if (state.account.id === account) domainLogoStatus.textContent = errorMessage(error);
+  }
+}
+
+domainLogoForm.addEventListener('change', async () => {
+  const account = state.account.id;
+  const preferences = { published: publishedDomainLogos.checked, google: googleDomainLogos.checked };
+  domainLogoFields.disabled = true;
+  domainLogoStatus.textContent = '';
+  try {
+    await call('set_domain_logo_preferences', { account, preferences });
+    if (state.account.id !== account) return;
+    showDomainLogoPreferences(preferences);
+    await reloadAvatars(account);
+  } catch (error) {
+    if (state.account.id !== account) return;
+    showDomainLogoPreferences(loadedDomainLogoPreferences);
+    domainLogoStatus.textContent = errorMessage(error);
+  } finally {
+    if (state.account.id === account) domainLogoFields.disabled = false;
+  }
+});
 
 async function loadBimiSettings() {
   const account = state.account.id;
@@ -1088,6 +1140,7 @@ async function handleAction(action, value, message) {
     case 'settings':
       renderAccounts();
       settingsNavigation.open(value);
+      void loadDomainLogoSettings();
       void loadBimiSettings();
       void loadAssistantSettings();
       return;
@@ -1175,6 +1228,9 @@ if (native) {
     $('notification-settings').hidden = false;
     $('notification-unavailable').hidden = true;
     $('settings-notifications').removeAttribute('tabindex');
+  }).catch(error => showToast(errorMessage(error)));
+  window.__TAURI__.event.listen('sumi-domain-logos-refreshed', ({ payload }) => {
+    if (payload === state.account.id) void reloadAvatars(payload).catch(() => {});
   }).catch(error => showToast(errorMessage(error)));
   window.__TAURI__.event.listen('sumi-inbox-refreshed', ({ payload }) => {
     if (payload === state.account.id && state.folder === 'inbox' && !state.syncing.has(payload)) {
