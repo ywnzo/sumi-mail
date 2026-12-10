@@ -23,6 +23,7 @@ export function createFormattedReader({ shortcut, onError }) {
   let frame;
   let resize;
   let plainShown = true;
+  let originalShown = false;
   let autoAttempted = false;
   let recoverPlain = false;
 
@@ -33,29 +34,29 @@ export function createFormattedReader({ shortcut, onError }) {
 
   function showPlain() {
     plainShown = true;
-    $('letter-plain').hidden = false;
     if (recoverPlain && formatted && !frame) showFormatted(true);
     if (recoverPlain && frame?.dataset.ready && !$('letter-rich').hidden) replacePlainFromFrame();
-    updateFrameVisibility();
+    updateBodyVisibility();
     updateImageControls();
     $('letter-format').querySelector('[data-action="toggle-format"] span').textContent = 'Show formatted message';
   }
 
   function showFrame() {
     plainShown = false;
-    updateFrameVisibility();
-    $('letter-plain').hidden = true;
+    updateBodyVisibility();
     updateImageControls();
     startAutomaticImages();
     $('letter-format').querySelector('[data-action="toggle-format"] span').textContent = 'Read as plain text';
   }
 
-  function updateFrameVisibility() {
+  function updateBodyVisibility() {
+    $('letter-original').hidden = !originalShown;
+    $('letter-plain').hidden = originalShown || !plainShown;
     const output = $('letter-rich');
     const readingProbe = Boolean(plainShown && recoverPlain && frame && !frame.dataset.ready);
     output.classList.toggle('letter-probe', readingProbe);
     output.inert = readingProbe;
-    output.hidden = plainShown && !readingProbe;
+    output.hidden = (plainShown || originalShown) && !readingProbe;
   }
 
   function replacePlainFromFrame() {
@@ -94,7 +95,7 @@ export function createFormattedReader({ shortcut, onError }) {
   }
 
   function canLoadImages() {
-    return !plainShown && Boolean(frame?.dataset.ready && formatted?.remoteImages?.length
+    return !originalShown && !plainShown && Boolean(frame?.dataset.ready && formatted?.remoteImages?.length
       && frame.dataset.imagesLoaded !== 'true');
   }
 
@@ -193,7 +194,7 @@ export function createFormattedReader({ shortcut, onError }) {
     if (frame) {
       if (!plainProbe) {
         if (frame.dataset.ready) showFrame();
-        else { plainShown = false; updateFrameVisibility(); }
+        else { plainShown = false; updateBodyVisibility(); }
       }
       return;
     }
@@ -233,7 +234,7 @@ export function createFormattedReader({ shortcut, onError }) {
       if (!plainShown) showFrame();
       else {
         if (recoverPlain) replacePlainFromFrame();
-        updateFrameVisibility();
+        updateBodyVisibility();
       }
       const maxHeight = 65_000;
       function fit(actualHeight) {
@@ -253,13 +254,14 @@ export function createFormattedReader({ shortcut, onError }) {
       resize.observe(doc.body, { box: 'border-box' });
     }, { once: true });
     output.replaceChildren(candidate);
-    updateFrameVisibility();
+    updateBodyVisibility();
   }
 
   function select(message) {
     selected = message;
     formatted = undefined;
     plainShown = true;
+    originalShown = false;
     autoAttempted = false;
     resize?.disconnect();
     resize = undefined;
@@ -278,7 +280,6 @@ export function createFormattedReader({ shortcut, onError }) {
       if (!result?.html || selected !== message || !toolbar.isConnected) return;
       formatted = result;
       toolbar.querySelector('[data-action="toggle-format"]').hidden = false;
-      trigger.hidden = false;
       if (mode === 'html') showFormatted();
       else showPlain();
     }).catch(() => {
@@ -292,13 +293,34 @@ export function createFormattedReader({ shortcut, onError }) {
     toolbar.style.top = `${rect.bottom + 5}px`;
   }
 
-  function toggle() {
-    if (!formatted) return;
+  function closeDisplayOptions() {
     const toolbar = $('letter-format');
     if (toolbar.matches(':popover-open')) {
       toolbar.hidePopover();
       $('letter-format-trigger').focus({ preventScroll: true });
     }
+  }
+
+  function setOriginal(shown) {
+    originalShown = shown;
+    $('letter-original').textContent = shown ? selected.body || 'This message has no text body.' : '';
+    $('letter-format').querySelector('[data-action="toggle-original"] span').textContent =
+      shown ? 'Return to message' : 'View original text';
+    updateBodyVisibility();
+    updateImageControls();
+  }
+
+  function toggleOriginal() {
+    if (!selected) return;
+    closeDisplayOptions();
+    setOriginal(!originalShown);
+    if (!originalShown) startAutomaticImages();
+  }
+
+  function toggle() {
+    if (!formatted) return;
+    closeDisplayOptions();
+    if (originalShown) setOriginal(false);
     if (plainShown) showFormatted();
     else showPlain();
   }
@@ -309,7 +331,7 @@ export function createFormattedReader({ shortcut, onError }) {
     else showPlain();
   }
   return {
-    select, toggle, setMode, setTheme, loadImages, canLoadImages, senderImageAction, changeImagePreference,
+    select, toggle, toggleOriginal, setMode, setTheme, loadImages, canLoadImages, senderImageAction, changeImagePreference,
     isAvailable: () => Boolean(formatted),
     isPlain: () => plainShown,
   };

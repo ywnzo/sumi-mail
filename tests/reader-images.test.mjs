@@ -2,6 +2,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderReader } from '../src/render.js';
 
+test('message menu exposes the original decoded text even without a formatted body', () => {
+  const elements = { 'reader-content': {}, 'reader-toolbar': {} };
+  const old = globalThis.document;
+  globalThis.document = { getElementById: id => elements[id] };
+  try {
+    renderReader({ id: 'plain', account: 'mailbox', address: 'sender@example.com',
+      sender: 'Sender', subject: 'Subject', body: 'Hello', date: '', attachments: [] }, 0, 1);
+    const markup = elements['reader-content'].innerHTML;
+    assert.doesNotMatch(markup, /id="letter-format-trigger"[^>]*\bhidden\b/);
+    assert.match(markup, /id="letter-format"[^>]*>[\s\S]*data-action="toggle-original"[^>]*>[\s\S]*View original text/);
+    assert.match(markup, /<pre id="letter-original"[^>]*\bhidden\b/);
+  } finally {
+    globalThis.document = old;
+  }
+});
+
 test('the show images control is outside the format popover and below its trigger', () => {
   const elements = { 'reader-content': {}, 'reader-toolbar': {} };
   const old = globalThis.document;

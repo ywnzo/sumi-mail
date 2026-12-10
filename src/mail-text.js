@@ -172,11 +172,41 @@ export function renderMailText(container, value) {
 }
 
 const readableTags = new Set([
-  'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'div', 'em', 'h1', 'h2', 'h3', 'h4',
+  'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'del', 'div', 'em', 'h1', 'h2', 'h3', 'h4',
   'h5', 'h6', 'hr', 'i', 'li', 'ol', 'p', 'pre', 's', 'strong', 'sub', 'sup', 'u', 'ul',
 ]);
 const layoutBlocks = new Set(['center', 'table', 'tr', 'dd', 'dt']);
 const tableTags = new Set(['caption', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td']);
+const linkBlocks = 'div, p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, td, th';
+
+function isNumericLabel(text) {
+  const value = text.trim().replace(/(?:Kč|CZK|EUR|USD|kg|g|ks|pcs|ml|l|cm|mm|m)(?!\p{L})/giu, '');
+  return /\d/u.test(value) && /^[\d\s\p{Sc}.,%×/+−–-]+$/u.test(value);
+}
+
+function simplifyProjectedLinks(fragment, document) {
+  const links = Array.from(fragment.querySelectorAll('a[href]'));
+  const targets = links.map(link => link.getAttribute('href'));
+  for (const [index, link] of links.entries()) {
+    const href = targets[index];
+    if (isNumericLabel(link.textContent) && [targets[index - 1], targets[index + 1]].includes(href)) {
+      link.replaceWith(...link.childNodes);
+      continue;
+    }
+
+    // A linked product card can wrap the title, size and both prices in a single anchor.
+    const blocks = Array.from(link.querySelectorAll(linkBlocks)).filter(block =>
+      block.textContent.trim() && !block.querySelector(linkBlocks));
+    if (blocks.length < 2) continue;
+    const label = blocks.find(block => !isNumericLabel(block.textContent)) ?? blocks[0];
+    const card = document.createElement('div');
+    card.className = 'letter-text-link-card';
+    card.append(...link.childNodes);
+    link.replaceWith(card);
+    link.append(...label.childNodes);
+    label.append(link);
+  }
+}
 
 export function visibleEmailText(source, document) {
   const view = source.ownerDocument.defaultView;
@@ -200,7 +230,8 @@ export function visibleEmailText(source, document) {
     }
     const dataTableTag = inDataTable && (tag === 'table' || tableTags.has(tag));
     const readableTag = dataTableTag || readableTags.has(tag)
-      ? tag : layoutBlocks.has(tag) ? 'div' : null;
+      ? tag : layoutBlocks.has(tag) || (tag === 'span' && style.display === 'block') ? 'div'
+        : tag === 'span' && style.textDecorationLine === 'line-through' ? 's' : null;
     const element = readableTag ? document.createElement(readableTag) : destination;
     if (tag === 'tr' && !inDataTable) element.className = 'letter-text-row';
     if (inDataTable && (tag === 'td' || tag === 'th')) {
@@ -228,5 +259,6 @@ export function visibleEmailText(source, document) {
     }
   }
   for (const child of source.childNodes) append(child, fragment);
+  simplifyProjectedLinks(fragment, document);
   return fragment;
 }

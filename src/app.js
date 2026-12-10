@@ -294,7 +294,6 @@ function renderContactActions(message) {
     && !['sent', 'drafts'].includes(message.folder);
   section.hidden = !available;
   if (!available) return;
-  $('letter-format-trigger').hidden = false;
   const hasPhoto = Boolean(state.avatars && Object.hasOwn(state.avatars.photos, sender));
   $('choose-photo-label').textContent = hasPhoto ? 'Change contact photo' : 'Choose contact photo';
   $('remove-contact-photo').hidden = !hasPhoto;
@@ -941,6 +940,7 @@ async function handleAction(action, value, message) {
     case 'search': $('search').focus(); return;
     case 'theme': case 'density': case 'sidebar': case 'messageFormat': case 'messageWidth': return setPreference(action, value);
     case 'toggle-format': return formattedReader.toggle();
+    case 'toggle-original': return formattedReader.toggleOriginal();
     case 'email-images': return formattedReader.loadImages();
     case 'sender-images': return formattedReader.changeImagePreference();
     case 'choose-contact-photo':

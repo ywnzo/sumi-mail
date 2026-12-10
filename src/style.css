@@ -218,6 +218,7 @@ kbd { border: 1px solid var(--line-strong); background: var(--panel); border-rad
 .letter-body :is(code, pre) { background: var(--panel); border-radius: 4px; }
 .letter-body code { padding-inline: .2em; }
 .letter-body pre { padding: .55em .75em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.letter-original { font-family: ui-monospace, monospace; font-size: 13px; white-space: pre-wrap; }
 .attachment-card { max-width: 100%; margin: 0 0 18px; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--panel); }
 .image-trigger { width: 100%; display: block; padding: 0; }
 .image-trigger img { display: block; width: 100%; height: clamp(125px, 20vh, 185px); object-fit: cover; object-position: center 57%; }
@@ -854,6 +855,9 @@ label:has(input:is([type="checkbox"], [type="radio"]):focus-visible) {
 .letter-plain-projected :is(h1, h2) { margin: .85em 0 .35em; color: var(--ink); font-size: 1.35em; line-height: 1.35; }
 .letter-plain-projected :is(h1, h2):first-child { margin-top: 0; }
 .letter-plain-projected .letter-text-row + .letter-text-row { margin-block-start: .45em; }
+.letter-text-link-card { margin-block: .35em; line-height: 1.5; }
+.letter-text-link-card p { margin-block: .1em; }
+.letter-plain-projected :is(del, s) { color: var(--muted); }
 .letter-plain-projected .letter-text-table { max-width: 100%; overflow-x: auto; margin-block: .85em; }
 .letter-text-table table { width: 100%; border-collapse: collapse; }
 .letter-text-table caption { color: var(--ink); text-align: start; font-weight: 600; }

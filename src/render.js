@@ -253,7 +253,7 @@ export function renderReader(message, index, length, replaceBody = true, account
       <div class="letter-topline">
         <h2 class="letter-title" tabindex="-1">${escape(subject)}</h2>
         <time class="letter-date" datetime="${escape(message.date)}">${Number.isNaN(date.valueOf()) ? '' : escape(exactDate.format(date))}</time>
-        <button id="letter-format-trigger" type="button" class="icon-button letter-more" popovertarget="letter-format" aria-label="Message display options" title="Message display options" hidden>${icon('more')}</button>
+        <button id="letter-format-trigger" type="button" class="icon-button letter-more" popovertarget="letter-format" aria-label="Message display options" title="Message display options">${icon('more')}</button>
       </div>
       <div class="letter-meta">
         <div class="letter-sender">
@@ -266,6 +266,7 @@ export function renderReader(message, index, length, replaceBody = true, account
       <p class="image-status" id="email-image-status" role="status"></p>
       <div class="letter-format" id="letter-format" popover aria-label="Message display options">
         <button type="button" data-action="toggle-format" hidden>${icon('text')}<span>Read as plain text</span></button>
+        <button type="button" data-action="toggle-original">${icon('text')}<span>View original text</span></button>
         <div class="letter-image-actions" id="letter-image-actions" hidden>
           <button type="button" id="sender-image-preference" hidden>${icon('image')}<span>Always load images from this sender</span></button>
           <p class="image-sender" id="image-preference-address" hidden></p>
@@ -277,6 +278,7 @@ export function renderReader(message, index, length, replaceBody = true, account
       </div>
     </header>
     <div class="letter-body" id="letter-plain"></div>
+    <pre id="letter-original" class="letter-body letter-original" aria-label="Original message text" hidden></pre>
     <div id="letter-rich" class="letter-rich" hidden></div>${attachmentCards}</article>`;
   const plain = $('letter-plain');
   if (plain) renderMailText(plain, message.body?.trim() ? message.body : 'This message has no text body.');
