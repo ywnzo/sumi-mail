@@ -25,6 +25,8 @@ export function messageMenu(message, accountAddress) {
 
 export function initMessageMenu({ menu, findTarget, execute }) {
   let target;
+  const scrollTargets = [$('message-list'), $('reader-scroll')].filter(Boolean);
+  const closeOnScroll = () => close();
 
   function open(event, keyboard) {
     const next = findTarget(event.target);
@@ -35,6 +37,7 @@ export function initMessageMenu({ menu, findTarget, execute }) {
       .map(([action, glyph, label]) => `<button type="button" role="menuitem" tabindex="-1" data-mail-action="${action}">${icon(glyph)}<span>${label}</span></button>`)
       .join('')).join('<div class="message-menu-separator" role="separator"></div>');
     if (!menu.matches(':popover-open')) menu.showPopover();
+    for (const element of scrollTargets) element.addEventListener('scroll', closeOnScroll, { passive: true });
     const rect = next.anchor.getBoundingClientRect();
     const x = keyboard ? rect.left + 14 : event.clientX;
     const y = keyboard ? rect.bottom : event.clientY;
@@ -50,6 +53,7 @@ export function initMessageMenu({ menu, findTarget, execute }) {
     const anchor = target?.anchor;
     if (menu.matches(':popover-open')) menu.hidePopover();
     target = undefined;
+    for (const element of scrollTargets) element.removeEventListener('scroll', closeOnScroll);
     if (restoreFocus && anchor?.isConnected) anchor.focus({ preventScroll: true });
   }
 
@@ -82,10 +86,8 @@ export function initMessageMenu({ menu, findTarget, execute }) {
     items[next]?.focus();
   });
   menu.addEventListener('toggle', event => {
-    if (event.newState === 'closed') target = undefined;
+    if (event.newState === 'closed' && !menu.matches(':popover-open')) close();
   });
-  $('message-list')?.addEventListener('scroll', () => close(), { passive: true });
-  $('reader-scroll')?.addEventListener('scroll', () => close(), { passive: true });
   window.addEventListener('resize', () => close());
   return close;
 }

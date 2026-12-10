@@ -1,4 +1,6 @@
 const paths = {
+  extensions: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><path d="M17 14v6m-3-3h6"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-12 5h.01m3 0h.01m3 0h.01"/>',
   contacts: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 8h4m-4 8h4m2.5.5a3.5 3.5 0 0 1 7 0"/><circle cx="13" cy="10" r="2"/>',
   selectMessages: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',

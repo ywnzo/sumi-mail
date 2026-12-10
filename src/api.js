@@ -3,6 +3,7 @@ export const native = Boolean(invoke);
 const demoKey = 'mailo.preview.messages.v1';
 const draftKey = 'mailo.preview.drafts.v1';
 const contactsKey = 'mailo.preview.contacts.v1';
+const pluginsKey = 'sumi.preview.plugins.v1';
 const addressFields = ['to', 'cc', 'bcc'];
 const previewRecipients = draft => addressFields.flatMap(field => (draft[field] || '').split(','))
   .map(email => email.trim()).filter(Boolean);
@@ -16,9 +17,57 @@ let previewMessages;
 const fileSize = file => Math.floor(file.content.replace(/=+$/, '').length * 3 / 4);
 
 async function preview(command, args) {
+  if (command.includes('workspace_plugin')) {
+    const plugins = JSON.parse(localStorage.getItem(pluginsKey) || '[]');
+    const id = args?.id ?? args?.package?.manifest.id;
+    const entry = plugins.find(plugin => plugin.manifest.id === id);
+    if (command === 'workspace_plugins') return plugins.map(({ manifest, enabled }) => ({ manifest, enabled }));
+    switch (command) {
+      case 'preview_workspace_plugin':
+      case 'read_workspace_plugin_state':
+      case 'write_workspace_plugin_state':
+        if (!entry?.enabled) throw new Error('Plugin unavailable.');
+        if (command === 'preview_workspace_plugin') return entry.html;
+        if (command === 'read_workspace_plugin_state') return entry.data;
+        entry.data = args.value;
+        break;
+      case 'install_workspace_plugin':
+        if (entry) Object.assign(entry, args.package);
+        else {
+          if (plugins.length >= 50) throw new Error('Sumi already has 50 installed plugins.');
+          plugins.push({ ...args.package, enabled: true, data: null });
+        }
+        break;
+      case 'enable_workspace_plugin':
+        if (entry) entry.enabled = args.enabled;
+        break;
+      case 'remove_workspace_plugin':
+        if (entry) plugins.splice(plugins.indexOf(entry), 1);
+        break;
+      default:
+        throw new Error('Unrecognized plugin request.');
+    }
+    localStorage.setItem(pluginsKey, JSON.stringify(plugins));
+    return;
+  }
   previewMessages ??= JSON.parse(localStorage.getItem(demoKey) || 'null')
     ?? await fetch('./demo.json').then(response => response.json());
   const drafts = JSON.parse(localStorage.getItem(draftKey) || '{}');
+  if (command === 'calendar_settings') return { server: '', username: 'hana@example.com', useMailPassword: false };
+  if (command === 'list_calendars') return [{ url: 'sample-calendar', name: 'Sample calendar', writable: true }];
+  if (['calendar_events', 'save_calendar_event', 'delete_calendar_event'].includes(command)) {
+    const key = 'sumi.preview.calendar.v1';
+    let events = JSON.parse(localStorage.getItem(key) || '[]');
+    if (command === 'calendar_events') return events;
+    if (command === 'delete_calendar_event') events = events.filter(event => event.resource !== args.resource);
+    else {
+      const resource = args.event.resource || crypto.randomUUID();
+      events = events.filter(event => event.resource !== resource);
+      events.push({ ...args.event, resource, etag: crypto.randomUUID() });
+    }
+    localStorage.setItem(key, JSON.stringify(events));
+    return;
+  }
   if (command === 'get_message_html') {
     const saved = previewMessages.find(message => message.id === args.id)?.html;
     if (saved) return { html: saved };

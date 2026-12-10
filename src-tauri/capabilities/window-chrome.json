@@ -1,8 +1,9 @@
 {
   "identifier": "window-chrome",
-  "description": "Mailo's desktop window controls",
+  "description": "Sumi's desktop window controls",
   "windows": ["main"],
   "permissions": [
+    "core:event:allow-listen",
     "core:window:allow-close",
     "core:window:allow-minimize",
     "core:window:allow-is-maximized",

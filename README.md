@@ -20,7 +20,7 @@ On first launch, choose **Connect an account** or **Explore the sample inbox**. 
 
 Sumi checks both servers before adding the account. IMAP uses implicit TLS, and SMTP supports implicit TLS and STARTTLS. On Linux, the desktop’s Secret Service keychain stores the password. Sample messages stay on the device and disappear from the account switcher after the first real account connects.
 
-Refresh from the toolbar or let Sumi refresh the active mailbox every three minutes while the window is visible. Sumi looks for the standard Inbox, Sent, Drafts, Archive, and Trash folders and caches up to 50 recent messages per folder. Search reads the local cache, including senders, subjects, and available message bodies. Moving messages uses the server’s IMAP MOVE capability.
+Refresh from the toolbar or let Sumi refresh the active mailbox every three minutes while the window is visible. Sumi looks for the standard Inbox, Sent, Drafts, Archive, and Trash folders and opens with up to 50 recent messages per folder and pages older mail as you scroll. A background worker downloads older messages in small batches. Search indexes downloaded senders, recipients, subjects, and available message bodies. Moving messages uses the server’s IMAP MOVE capability.
 
 Compose, reply, forward, attach files, and save local drafts. Drafts are saved explicitly or when closing the composer. Attachment downloads go to the system Downloads directory and keep existing files with the same name. When an SMTP server accepts a message, Sumi keeps a local Sent copy and attempts to add it to the provider’s Sent folder.
 
@@ -28,6 +28,14 @@ Sumi defaults to a dark theme and an icon-only sidebar. Search, refresh, and sor
 
 The reader displays formatted HTML with supported newsletter styles and a plain-text alternative. Embedded raster images are available offline. Use **Show images** below the message’s three-dot button to fetch hosted raster images over HTTPS for one message. **Always load images from this sender** saves a local preference for that sender address in the receiving mailbox. Revoke it from the same menu. Email scripts, external stylesheets, and active elements are filtered out. Older cached messages acquire the updated formatted version on their next refresh. OAuth, custom-folder management, a complete historical archive, and signed installers are outside this version.
 
+
+### Calendar
+
+Open **Calendar** from the sidebar or the command launcher. Connect an HTTPS CalDAV server with its calendar password or explicitly reuse the mailbox password. For Google Calendar, supply a Google OAuth Desktop client ID and secret with Calendar access enabled. Google sign-in opens in the browser.
+
+Sumi discovers event calendars, shows the month and day agenda, and reads all-day, timed, and recurring events. On a writable calendar you can create, edit, and delete individual events and recurring series. Series with individually modified occurrences are available to view. A read-only or shared calendar uses the permissions advertised by its server.
+
+The system tray has **Open Sumi** and **Quit Sumi**. Closing the window keeps the mail backfill running when a tray is available.
 
 ### Inbox photos and logos
 
@@ -40,3 +48,28 @@ Under **Settings → Inbox brand logos**, enter your receiving server’s authen
 Choose a provider under **Settings → Assistant**. The OpenAI API uses an OpenAI API key. On Linux, Sumi uses the existing Codex CLI sign-in and shows the models reported by that CLI. Claude CLI uses an Anthropic API key. CLI providers require Bubblewrap. Sumi stores configured keys in the system keychain.
 
 Open **Draft with AI** in the composer to generate text from your instructions. The chat bubble can prepare a draft, ask to read the open message or recent Inbox, and propose moving the cached Inbox to Archive or Trash. You approve every mail excerpt request for that turn. **All locally cached mail** is an explicit scope, and uses short excerpts from the active account. Attachments are excluded. Review drafts in the composer before sending and confirm Inbox moves separately.
+
+### Plugins and custom styles
+
+Open **Plugins** in the sidebar or search for **Manage plugins** with **Ctrl+Space**. Use **Install Agenda** to add a personal checklist, or **Install from file** to load a plugin. Enable or disable each plugin, pin it to the sidebar, and choose whether it opens in the full workspace or in the reader pane beside your inbox. The launcher lists enabled plugins and their commands.
+
+Use **Plugins → Workspace CSS** to customize Sumi’s layout, colors, and typography. For example, `:root { --sidebar-width: 180px; }` changes the expanded sidebar width. **Restore defaults** removes your stylesheet. Each plugin styles its own view.
+
+A Sumi v1 plugin is a JSON file with a manifest and a self-contained HTML fragment. The fragment can include HTML, inline CSS, and JavaScript. For example, save this as `notes.sumi.json` and install it from the Plugins panel.
+
+```json
+{
+  "manifest": {
+    "id": "notes",
+    "name": "Notes",
+    "api": 1,
+    "commands": [{ "id": "new-note", "title": "Focus my notes" }]
+  },
+  "html": "<textarea aria-label='Notes'></textarea><script>const notes = document.querySelector('textarea'); sumi.onCommand(id => { if (id === 'new-note') notes.focus(); }); sumi.getState().then(value => { notes.value = value || ''; }); notes.addEventListener('change', () => sumi.setState(notes.value));</script>"
+}
+```
+
+- `sumi.ready` resolves after the plugin connects. `sumi.getState()` and `sumi.setState(value)` read and write up to 64 KiB of private JSON. Replacing a plugin by installing the same ID keeps its state. Removing it deletes that state.
+- `sumi.onCommand(callback)` receives the ID of an invoked launcher command. `sumi.onTheme(callback)` observes theme changes, which also appear as `data-theme` on the plugin’s root element. Both calls return an unsubscribe function.
+- `permissions: ["calendar.read"]` requests read access to the active account’s calendar, with confirmation at install time. Use `sumi.calendar.list()` to discover calendars, then `sumi.calendar.events(calendar.url, start, end)` with UTC timestamps such as `20261210T000000Z` and a range of up to 45 days.
+- `network: ["https://api.example.com"]` requests access to exact HTTPS origins for browser requests such as `fetch`. The destination still needs to allow those requests through CORS. Plugins run in isolated views with access to the documented bridge.

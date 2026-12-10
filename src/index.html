@@ -7,6 +7,7 @@
   <title>Sumi</title>
   <link rel="icon" href="assets/sumi.png">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" id="extension-workspace-css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -28,6 +29,8 @@
       <nav id="folders" aria-label="Folders"></nav>
       <nav id="labels" aria-label="Labels"></nav>
       <div class="sidebar-bottom">
+        <nav id="extension-nav" aria-label="Plugins"></nav>
+        <button class="nav-button" data-action="extensions" aria-label="Plugins" title="Plugins"><span data-icon="extensions"></span><span class="sidebar-text">Plugins</span></button>
         <button class="nav-button" data-action="contacts" aria-label="Contacts" title="Contacts"><span data-icon="contacts"></span><span class="sidebar-text">Contacts</span></button>
         <button class="nav-button" data-action="shortcuts" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><span data-icon="keyboard"></span><span class="sidebar-text">Keyboard shortcuts</span></button>
         <button class="nav-button settings-button" data-action="settings" aria-label="Settings" title="Settings"><span data-icon="settings"></span><span class="sidebar-text">Settings</span></button>
@@ -60,13 +63,20 @@
           <button type="button" class="bulk-button" data-action="bulk-trash"><span data-icon="trash"></span>Trash</button>
         </div>
       </header>
-      <div class="message-list" id="message-list"></div>
+      <div class="message-list" id="message-list"><div id="message-rows"></div><button type="button" class="older-mail" id="older-mail" hidden>Load older messages</button></div>
       <footer class="list-footer" id="list-footer"></footer>
     </section>
     <main class="reader" aria-label="Message reader">
       <div id="reader-toolbar" class="reader-toolbar"></div>
       <div id="reader-scroll" class="reader-scroll"><div id="reader-content"></div></div>
     </main>
+    <section id="extension-view" aria-labelledby="extension-view-title" hidden>
+      <header class="extension-view-header">
+        <h1 id="extension-view-title"></h1>
+        <button class="button" type="button" id="extension-back"><span data-icon="left"></span> Mail</button>
+      </header>
+      <div id="extension-frame"></div>
+    </section>
   </div>
   <div id="message-menu" class="message-menu" popover role="menu" aria-label="Message actions"></div>
   <button type="button" class="icon-button assistant-toggle" id="assistant-toggle" popovertarget="assistant-chat"
@@ -173,6 +183,73 @@
     </form>
   </dialog>
   <input type="file" id="contact-photo-file" accept="image/png,image/jpeg,image/webp" hidden>
+  <dialog id="calendar" aria-labelledby="calendar-title">
+    <div class="dialog-form">
+      <header class="dialog-header">
+        <h1 id="calendar-title">Calendar</h1>
+        <div class="calendar-controls">
+          <button type="button" class="icon-button" id="calendar-refresh" data-icon="refresh" aria-label="Refresh calendar" title="Refresh calendar"></button>
+          <button type="button" class="icon-button" id="calendar-settings" data-icon="settings" aria-label="Calendar connection" title="Calendar connection"></button>
+          <button type="button" class="icon-button" id="calendar-close" data-icon="close" aria-label="Close calendar"></button>
+        </div>
+      </header>
+      <p class="form-status" id="calendar-status" role="status"></p>
+      <form id="calendar-connection" hidden>
+        <p id="calendar-account"></p>
+        <label>Connection <select name="provider"><option value="basic">CalDAV server</option><option value="google">Google Calendar</option></select></label>
+        <div id="calendar-basic">
+          <label>CalDAV URL <input name="server" type="url" autocomplete="off" placeholder="https://calendar.example.com/dav/" maxlength="2048"></label>
+          <label>Username <input name="username" autocomplete="off" maxlength="500"></label>
+          <label>Calendar password <input name="password" type="password" autocomplete="new-password" maxlength="4096"></label>
+          <label class="calendar-check"><input name="useMailPassword" type="checkbox"> Use this mailbox’s saved password</label>
+        </div>
+        <div id="calendar-google" hidden>
+          <p>Use a Google Cloud OAuth Desktop client with the Calendar API enabled. Sumi opens Google sign-in in your browser.</p>
+          <label>Desktop client ID <input name="clientId" autocomplete="off" maxlength="250"></label>
+          <label>Desktop client secret <input name="clientSecret" type="password" autocomplete="new-password" maxlength="512"></label>
+        </div>
+        <div class="calendar-controls">
+          <button type="button" class="button" id="calendar-disconnect" hidden>Disconnect</button>
+          <button type="submit" class="primary">Connect calendar</button>
+        </div>
+      </form>
+      <section id="calendar-view" hidden>
+        <div class="calendar-toolbar">
+          <div class="calendar-controls">
+            <button type="button" class="icon-button" id="calendar-prev" data-icon="left" aria-label="Previous month"></button>
+            <h2 id="calendar-month"></h2>
+            <button type="button" class="icon-button" id="calendar-next" data-icon="right" aria-label="Next month"></button>
+            <button type="button" class="button" id="calendar-today">Today</button>
+          </div>
+          <div class="calendar-controls">
+            <select id="calendar-collection" aria-label="Calendar"></select>
+            <button type="button" class="primary" id="calendar-new"><span data-icon="plus"></span> New event</button>
+          </div>
+        </div>
+        <div class="calendar-week" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+        <div id="calendar-days" role="group" aria-labelledby="calendar-month"></div>
+        <section class="calendar-agenda" aria-labelledby="calendar-agenda-title">
+          <h3 id="calendar-agenda-title"></h3>
+          <div id="calendar-agenda"></div>
+        </section>
+      </section>
+    </div>
+  </dialog>
+  <dialog id="calendar-event" aria-labelledby="calendar-event-title">
+    <form class="dialog-form" id="calendar-event-form">
+      <header class="dialog-header"><h1 id="calendar-event-title">New event</h1><button type="button" class="icon-button" id="calendar-event-close" data-icon="close" aria-label="Close event"></button></header>
+      <div class="event-fields">
+        <label>Title <input name="title" maxlength="200" required autofocus></label>
+        <label class="calendar-check"><input type="checkbox" name="allDay"> All day</label>
+        <div class="event-times"><label>Starts <input name="start" type="datetime-local" required></label><label>Ends <input name="end" type="datetime-local" required></label></div>
+        <label>Repeat <select name="repeat"><option value="">Keep existing rule</option><option value="none">Does not repeat</option><option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option><option value="YEARLY">Yearly</option></select></label>
+        <label>Location <input name="location" maxlength="400"></label>
+        <label>Notes <textarea name="description" rows="3" maxlength="4000"></textarea></label>
+        <p id="calendar-event-status" role="status"></p>
+      </div>
+      <footer class="dialog-footer"><button type="button" class="button" id="calendar-edit-series" hidden>Edit series</button><button type="button" class="button" id="calendar-event-delete" hidden>Delete event</button><button type="submit" class="primary">Save event</button></footer>
+    </form>
+  </dialog>
   <dialog id="contacts" aria-labelledby="contacts-title">
     <div class="dialog-form">
       <header class="dialog-header">
@@ -201,6 +278,31 @@
           <span>Automatically save recipients<small id="contacts-auto-save-detail">Add To, Cc and Bcc addresses after sending from Sumi.</small></span>
         </label>
       </div>
+    </div>
+  </dialog>
+  <dialog id="extensions" aria-labelledby="extensions-title">
+    <header class="dialog-header"><h1 id="extensions-title">Plugins</h1>
+      <button class="icon-button" id="extensions-close" data-icon="close" type="button" aria-label="Close plugins"></button></header>
+    <div class="extension-manager">
+      <div class="extension-install">
+        <label class="button attach-control"><span data-icon="plus"></span> Install from file
+          <input type="file" id="extension-import" accept=".json,application/json" aria-label="Install plugin from file">
+        </label>
+        <button class="button" type="button" id="install-agenda"><span data-icon="calendar"></span> Install Agenda</button>
+      </div>
+      <p class="form-status" id="extension-status" role="status"></p>
+      <div id="extension-list"></div>
+      <details class="extension-custom-css">
+        <summary>Workspace CSS</summary>
+        <form id="extension-css-form">
+          <label for="extension-css">Custom styles for Sumi</label>
+          <textarea id="extension-css" rows="8" maxlength="65536" spellcheck="false" placeholder=":root { --sidebar-width: 180px; }"></textarea>
+          <div class="extension-css-actions">
+            <button type="button" class="button" id="extension-css-reset">Restore defaults</button>
+            <button type="submit" class="primary">Save CSS</button>
+          </div>
+        </form>
+      </details>
     </div>
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">

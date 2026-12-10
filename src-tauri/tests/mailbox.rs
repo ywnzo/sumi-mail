@@ -113,3 +113,42 @@ fn automatic_images_are_scoped_to_the_sender_and_receiving_account() {
     set_sender_images(&db, &account, &sender, false).unwrap();
     assert!(!sender_images_allowed(&db, &account, &sender).unwrap());
 }
+
+#[test]
+fn older_history_is_indexed_beyond_the_first_mail_page() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    mailo::store::initialize(&mut db).unwrap();
+    let mut item = mailo::store::list(&db, mailo::store::DEMO)
+        .unwrap()
+        .remove(0);
+    item.account = "history-fixture".into();
+    item.folder = "inbox".into();
+    for index in 0..75 {
+        item.id = format!("fixture-{index:03}");
+        item.date = (chrono::DateTime::from_timestamp(1_750_000_000 + i64::from(index), 0)
+            .unwrap())
+        .to_rfc3339();
+        item.body = if index == 0 {
+            "Příliš žluťoučký kůň".into()
+        } else {
+            "Recent note".into()
+        };
+        mailo::store::upsert(&db, &item, None, None).unwrap();
+    }
+    let recent = mailo::store::recent(&db, "history-fixture", &[]).unwrap();
+    assert_eq!(recent.len(), 50);
+    assert_eq!(recent.last().unwrap().id, "fixture-025");
+    let older = mailo::store::older_cached(&db, "history-fixture", "inbox", "fixture-025").unwrap();
+    assert_eq!(older.len(), 25);
+    assert_eq!(older.last().unwrap().id, "fixture-000");
+    let found = mailo::store::search_cached(&db, "history-fixture", "prilis kun").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, "fixture-000");
+    db.execute("DELETE FROM messages WHERE id='fixture-000'", [])
+        .unwrap();
+    assert!(
+        mailo::store::search_cached(&db, "history-fixture", "prilis kun")
+            .unwrap()
+            .is_empty()
+    );
+}

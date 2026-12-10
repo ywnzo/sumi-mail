@@ -1,0 +1,85 @@
+<title>Agenda</title>
+<style>
+  :root { font: 14px/1.5 system-ui, sans-serif; color: #242424; background: #f7f5ef; --line: #dedad2; --muted: #65625b; }
+  :root[data-theme=dark] { color: #eeeae2; background: #171614; --line: #383530; --muted: #aaa59b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 18px; }
+  main { max-width: 610px; margin: auto; }
+  h1 { margin: 2px 0; font: 400 30px Georgia, serif; }
+  p { color: var(--muted); margin: 0 0 16px; }
+  form, li { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  input, button { font: inherit; color: inherit; }
+  #task { flex: 1; min-width: 0; padding: 5px 2px; background: transparent; border: 0; }
+  #task:focus { outline: none; box-shadow: inset 0 -1px var(--muted); }
+  button { background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; cursor: pointer; }
+  ul { padding: 0; margin: 5px 0; }
+  li label { flex: 1; overflow-wrap: anywhere; }
+  li[data-done=true] label { color: var(--muted); text-decoration: line-through; }
+  #status { margin-top: 8px; }
+</style>
+<main>
+  <h1>Agenda</h1>
+  <p id="today"></p>
+  <form><input id="task" placeholder="Add a task…" aria-label="Task" maxlength="160" required disabled><button disabled>Add</button></form>
+  <ul id="tasks" aria-label="Tasks"></ul>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  const tasks = document.getElementById('tasks');
+  const input = document.getElementById('task');
+  const add = document.querySelector('form button');
+  const status = document.getElementById('status');
+  let entries = [];
+  let saving = Promise.resolve();
+  let focusTask = false;
+  document.getElementById('today').textContent = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(new Date());
+  function draw() {
+    tasks.replaceChildren(...entries.map((entry, index) => {
+      const row = document.createElement('li');
+      row.dataset.done = entry.done;
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.id = 'agenda-task-' + index;
+      check.checked = entry.done;
+      check.addEventListener('change', () => { entry.done = check.checked; row.dataset.done = entry.done; void save(); });
+      const label = document.createElement('label');
+      label.htmlFor = check.id;
+      label.textContent = entry.text;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove ' + entry.text);
+      remove.addEventListener('click', () => { entries.splice(index, 1); draw(); void save(); });
+      row.append(check, label, remove);
+      return row;
+    }));
+  }
+  function save() {
+    const snapshot = structuredClone(entries);
+    saving = saving.then(async () => {
+      try { await sumi.setState(snapshot); status.textContent = ''; }
+      catch (error) { status.textContent = error.message; }
+    });
+  }
+  document.querySelector('form').addEventListener('submit', event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text || entries.length >= 150) return;
+    entries.push({ text, done: false });
+    input.value = '';
+    draw();
+    void save();
+  });
+  sumi.onCommand(command => {
+    if (command !== 'new-task') return;
+    if (input.disabled) focusTask = true;
+    else input.focus();
+  });
+  sumi.getState().then(value => {
+    if (Array.isArray(value)) entries = value;
+    draw();
+    input.disabled = false;
+    add.disabled = false;
+    if (focusTask) input.focus();
+  }).catch(error => { status.textContent = error.message; });
+</script>

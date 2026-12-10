@@ -1,3 +1,4 @@
+import { cleanMailLabel, renderMailText } from './mail-text.js';
 import { icon } from './icons.js';
 import { replyAllRecipients } from './reply-recipients.js';
 import { canSelectMessage } from './message-selection.js';
@@ -12,7 +13,6 @@ export const folders = [
   ['drafts', 'Drafts', 'draft'], ['archive', 'Archive', 'archive'], ['trash', 'Trash', 'trash'],
 ];
 export const initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(word => [...word][0] || '').join('').toUpperCase();
-const avatar = name => (Array.from(name || '').reduce((value, char) => value + char.codePointAt(0), 0) % 5) + 1;
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const exactDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -107,7 +107,7 @@ let renderedRows = new Map();
 
 function clearMessageRows(markup) {
   renderedRows.clear();
-  $('message-list').innerHTML = markup;
+  $('message-rows').innerHTML = markup;
 }
 
 export function senderKey(address) {
@@ -129,14 +129,16 @@ function messageRowView(message) {
   if (rowViews.has(message)) return rowViews.get(message);
   const date = new Date(message.date);
   const validDate = !Number.isNaN(date.valueOf());
-  const name = ['sent', 'drafts'].includes(message.folder) ? message.to || message.cc || message.bcc || 'No recipient' : message.sender || 'Unknown sender';
-  const subject = message.subject || '(No subject)';
+  const outgoing = ['sent', 'drafts'].includes(message.folder);
+  const name = outgoing ? cleanMailLabel(message.to || message.cc || message.bcc) || 'No recipient'
+    : cleanMailLabel(message.sender) || cleanMailLabel(message.address) || 'Unknown sender';
+  const subject = cleanMailLabel(message.subject) || '(No subject)';
   const preview = message.body.trimStart().slice(0, 360).replace(/\s+/g, ' ').trimEnd();
   const view = {
     day: validDate ? dayKey(date) : '',
     date,
     markup: `<button class="message-row ${message.unread ? 'unread' : ''}" data-action="open" data-value="${escape(message.id)}" aria-label="${escape(`${message.unread ? 'Unread, ' : ''}${name}, ${subject}`)}">
-      <span class="avatar avatar-${avatar(name)}" aria-hidden="true">${escape(initials(name))}</span>
+      <span class="avatar" aria-hidden="true">${escape(initials(name))}</span>
       <span class="row-text"><span class="row-top"><span class="sender-name">${escape(name)}</span>${message.unread ? '<span class="unread-dot"></span>' : ''}<time class="row-time">${validDate ? escape(time.format(date)) : ''}</time></span>
       <span class="row-subject"><span class="subject-text">${escape(subject)}</span>${message.attachments.length ? `<span data-icon>${icon('paperclip')}</span>` : message.starred ? `<span data-icon>${icon('star')}</span>` : ''}</span>
       <span class="row-preview">${escape(preview)}</span></span></button>`,
@@ -163,7 +165,7 @@ function updateAvatar(entry, source) {
 }
 
 function renderMessageRows(messages, state) {
-  const list = $('message-list');
+  const list = $('message-rows');
   const template = document.createElement('template');
   const next = new Map();
   function add(key, markup, current) {
@@ -237,13 +239,14 @@ export function renderReader(message, index, length, replaceBody = true, account
     ${iconButton('next', 'down', 'Next message', index < 0 || index + 1 >= length ? 'disabled' : '')}
   </div>`;
   if (!replaceBody) return;
-  const name = message.sender || 'Unknown sender';
+  const name = cleanMailLabel(message.sender) || cleanMailLabel(message.address) || 'Unknown sender';
   const date = new Date(message.date);
-  const subject = message.subject || '(No subject)';
+  const subject = cleanMailLabel(message.subject) || '(No subject)';
   const garden = message.account === 'demo' && message.id === 'garden';
   const attachmentCards = message.attachments.map((file, i) => `<div class="attachment-card">
     ${garden ? '<button class="image-trigger" data-action="preview" aria-label="Preview Kyoto courtyard photograph"><img src="assets/courtyard.jpg" alt="Mossy stepping stones in a Kyoto courtyard after rain" width="1100" height="733"></button>' : ''}
     <div class="attachment-info"><span data-icon>${icon('paperclip')}</span><span><strong>${escape(file.name)}</strong><small>${sizeLabel(file.size)}</small></span>
+    <button class="attachment-open" type="button" data-action="open-attachment" data-value="${i}" aria-label="Open ${escape(file.name)}">Open</button>
     ${iconButton('download', 'download', `Download ${file.name}`, `data-value="${i}"`)}</div></div>`).join('');
   $('reader-content').innerHTML = `<article class="letter">
     <header class="letter-header">
@@ -273,6 +276,8 @@ export function renderReader(message, index, length, replaceBody = true, account
         </div>
       </div>
     </header>
-    <div class="letter-body" id="letter-plain">${escape(message.body || 'This message has no text body.')}</div>
+    <div class="letter-body" id="letter-plain"></div>
     <div id="letter-rich" class="letter-rich" hidden></div>${attachmentCards}</article>`;
+  const plain = $('letter-plain');
+  if (plain) renderMailText(plain, message.body?.trim() ? message.body : 'This message has no text body.');
 }

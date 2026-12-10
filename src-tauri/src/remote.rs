@@ -165,6 +165,25 @@ fn folder_names(session: &mut Session) -> Result<BTreeMap<String, String>> {
     Ok(result)
 }
 
+pub fn history_folders(account: &Account, password: &str) -> Result<Vec<String>> {
+    let mut session = login(account, password)?;
+    let named = folder_names(&mut session)?;
+    let mut folders: Vec<_> = named.keys().cloned().collect();
+    let mailboxes = session.list(Some(""), Some("*")).map_err(|_| IMAP_ERROR)?;
+    for item in mailboxes.iter() {
+        let name = item.name();
+        if !item.attributes().contains(&NameAttribute::NoSelect)
+            && !named.values().any(|known| known == name)
+        {
+            folders.push(format!("custom:{}", URL_SAFE_NO_PAD.encode(name)));
+        }
+    }
+    let _ = session.logout();
+    folders.sort_unstable();
+    folders.dedup();
+    Ok(folders)
+}
+
 fn addresses(value: Option<&mail_parser::Address<'_>>) -> String {
     value
         .into_iter()
@@ -298,32 +317,13 @@ fn sync_folder(
     let validity = selected
         .uid_validity
         .ok_or("The server returned a mailbox without a stable identity.")?;
-    let prior = store::list(db, &account.id)?
-        .into_iter()
-        .filter(|message| message.folder == folder)
-        .map(|message| (message.id.clone(), message))
-        .collect::<HashMap<_, _>>();
     let bimi_receiver = if matches!(folder, "inbox" | "archive") {
         store::bimi_receiver(db, &account.id)?
     } else {
         None
     };
-    let mut checked_indicators = HashSet::new();
-    if bimi_receiver.is_some() {
-        let mut statement = db
-            .prepare(
-                "SELECT bimi_indicators.id FROM bimi_indicators JOIN messages
-             ON messages.id=bimi_indicators.id WHERE messages.account=?1 AND messages.folder=?2",
-            )
-            .map_err(store::db_error)?;
-        checked_indicators = statement
-            .query_map(params![account.id, folder], |row| row.get::<_, String>(0))
-            .map_err(store::db_error)?
-            .collect::<rusqlite::Result<_>>()
-            .map_err(store::db_error)?;
-    }
-    let mailbox_key = URL_SAFE_NO_PAD.encode(name);
     let mut seen = HashSet::new();
+    let mut first_uid = None;
     if selected.exists > 0 {
         let sequence = format!(
             "{}:{}",
@@ -336,137 +336,342 @@ fn sync_folder(
                 "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER])",
             )
             .map_err(|_| IMAP_ERROR)?;
+        first_uid = messages.iter().filter_map(|item| item.uid).min();
         for item in messages
             .iter()
             .filter(|item| !item.flags().contains(&Flag::Deleted))
         {
             let Some(uid) = item.uid else { continue };
-            let id = format!("{}:{folder}:{mailbox_key}:{validity}:{uid}", account.id);
-            let remote = Remote {
-                mailbox: name.into(),
+            let id = cache_fetch(
+                db,
+                session,
+                account,
+                folder,
+                name,
                 validity,
+                item,
                 uid,
-            };
-            if let Some(previous) = prior
-                .get(&id)
-                .filter(|message| message.html_version == crate::mail_html::CACHE_VERSION)
-            {
-                let mut message = previous.clone();
-                if folder == "sent" && message.recipient_names.is_empty() {
-                    if let Some(headers) = item
-                        .header()
-                        .and_then(|bytes| MessageParser::default().parse(bytes))
-                    {
-                        sent_recipient_details(&mut message, &headers);
-                    }
-                }
-                message.unread = !item.flags().contains(&Flag::Seen);
-                message.starred = item.flags().contains(&Flag::Flagged);
-                db.execute(
-                    "UPDATE messages SET json=?2, remote=?3 WHERE id=?1",
-                    params![id, store::encode(&message), store::encode(&remote)],
-                )
-                .map_err(store::db_error)?;
-            } else {
-                let previous = prior.get(&id);
-                let cached_raw = if previous.is_some() {
-                    store::cached(db, &id)?.raw
-                } else {
-                    None
-                };
-                let base = new_message(id.clone(), account, folder, item);
-                let bytes = if cached_raw.is_some() {
-                    cached_raw
-                } else if item.size.is_some_and(|size| size <= MAX_MESSAGE) {
-                    let result = session
-                        .uid_fetch(uid.to_string(), format!("BODY.PEEK[]<0.{MAX_MESSAGE}>"))
-                        .map_err(|_| IMAP_ERROR)?;
-                    result
-                        .iter()
-                        .find_map(|part| part.body())
-                        .map(<[u8]>::to_vec)
-                } else {
-                    None
-                };
-                let (mut message, raw, html) = match bytes {
-                    Some(raw) => {
-                        let (decoded, html) = parse_message(&raw, base, true);
-                        let raw = (!decoded.attachments.is_empty()).then_some(raw);
-                        (decoded, raw, html)
-                    }
-                    None if previous.is_some() => {
-                        let mut decoded = previous.expect("existing cached message").clone();
-                        decoded.unread = base.unread;
-                        decoded.starred = base.starred;
-                        if item.size.is_some_and(|size| size > MAX_MESSAGE) {
-                            decoded.html_version = crate::mail_html::CACHE_VERSION;
-                        }
-                        (decoded, None, None)
-                    }
-                    None => {
-                        let (mut decoded, _) =
-                            parse_message(item.header().unwrap_or_default(), base, false);
-                        decoded.body =
-                            "The message body is unavailable in the local mailbox.".into();
-                        (decoded, None, None)
-                    }
-                };
-                let tx = db.transaction().map_err(store::db_error)?;
-                if folder == "sent" && !message.message_id.is_empty() {
-                    if message.bcc.is_empty() {
-                        message.bcc = previous
-                            .map(|message| message.bcc.clone())
-                            .unwrap_or_default();
-                        if message.bcc.is_empty() {
-                            message.bcc = tx
-                                .query_row(
-                                    "SELECT COALESCE(json_extract(json, '$.bcc'), '') FROM messages
-                                 WHERE account=?1 AND folder='sent' AND remote IS NULL
-                                   AND json_extract(json, '$.messageId')=?2",
-                                    params![account.id, message.message_id],
-                                    |row| row.get::<_, String>(0),
-                                )
-                                .optional()
-                                .map_err(store::db_error)?
-                                .unwrap_or_default();
-                        }
-                    }
-                    tx.execute(
-                        "DELETE FROM messages WHERE account=?1 AND folder='sent' AND remote IS NULL AND json_extract(json, '$.messageId')=?2",
-                        params![account.id, message.message_id],
-                    ).map_err(store::db_error)?;
-                }
-                store::upsert(&tx, &message, Some(&remote), raw.as_deref())
-                    .map_err(store::db_error)?;
-                if let Some(html) = html {
-                    store::write_formatted(&tx, &id, &html)?;
-                }
-                tx.commit().map_err(store::db_error)?;
-            }
-            if let Some(receiver) = &bimi_receiver {
-                if !checked_indicators.contains(&id) {
-                    if let Some(headers) = item.header() {
-                        let png = crate::avatar::bimi_thumbnail(headers, receiver);
-                        db.execute(
-                            "INSERT OR IGNORE INTO bimi_indicators VALUES (?1, ?2)",
-                            params![id, png],
-                        )
-                        .map_err(store::db_error)?;
-                    }
-                }
-            }
+                bimi_receiver.as_deref(),
+            )?;
             seen.insert(id);
         }
     }
     let tx = db.transaction().map_err(store::db_error)?;
-    for id in prior.keys().filter(|id| !seen.contains(*id)) {
-        tx.execute(
-            "DELETE FROM messages WHERE id=?1 AND remote IS NOT NULL",
-            [id],
-        )
-        .map_err(store::db_error)?;
+    let candidates = {
+        let mut statement = tx.prepare(
+            "SELECT id FROM messages WHERE account=?1 AND folder=?2 AND remote IS NOT NULL
+             AND (?3<=?7 OR json_extract(remote, '$.validity')<>?4 OR json_extract(remote, '$.mailbox')<>?5
+                OR json_extract(remote, '$.uid')>=?6)"
+        ).map_err(store::db_error)?;
+        let rows = statement
+            .query_map(
+                params![
+                    account.id,
+                    folder,
+                    selected.exists,
+                    validity,
+                    name,
+                    first_uid,
+                    WINDOW
+                ],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(store::db_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(store::db_error)?
+    };
+    for id in candidates.iter().filter(|id| !seen.contains(*id)) {
+        tx.execute("DELETE FROM messages WHERE id=?1", [id])
+            .map_err(store::db_error)?;
     }
     tx.commit().map_err(store::db_error)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cache_fetch(
+    db: &mut Connection,
+    session: &mut imap::Session<impl std::io::Read + std::io::Write>,
+    account: &Account,
+    folder: &str,
+    name: &str,
+    validity: u32,
+    item: &Fetch,
+    uid: u32,
+    bimi_receiver: Option<&str>,
+) -> Result<String> {
+    let mailbox_key = URL_SAFE_NO_PAD.encode(name);
+    let id = format!("{}:{folder}:{mailbox_key}:{validity}:{uid}", account.id);
+    let previous_message = store::message_and_remote(db, &id)
+        .ok()
+        .map(|(message, _)| message);
+    let remote = Remote {
+        mailbox: name.into(),
+        validity,
+        uid,
+    };
+    if let Some(previous) = previous_message
+        .as_ref()
+        .filter(|message| message.html_version == crate::mail_html::CACHE_VERSION)
+    {
+        let mut message = previous.clone();
+        if folder == "sent" && message.recipient_names.is_empty() {
+            if let Some(headers) = item
+                .header()
+                .and_then(|bytes| MessageParser::default().parse(bytes))
+            {
+                sent_recipient_details(&mut message, &headers);
+            }
+        }
+        message.unread = !item.flags().contains(&Flag::Seen);
+        message.starred = item.flags().contains(&Flag::Flagged);
+        db.execute(
+            "UPDATE messages SET json=?2, remote=?3 WHERE id=?1",
+            params![id, store::encode(&message), store::encode(&remote)],
+        )
+        .map_err(store::db_error)?;
+    } else {
+        let previous = previous_message.as_ref();
+        let cached_raw = if previous.is_some() {
+            store::cached(db, &id)?.raw
+        } else {
+            None
+        };
+        let base = new_message(id.clone(), account, folder, item);
+        let bytes = if cached_raw.is_some() {
+            cached_raw
+        } else if item.size.is_some_and(|size| size <= MAX_MESSAGE) {
+            let result = session
+                .uid_fetch(uid.to_string(), format!("BODY.PEEK[]<0.{MAX_MESSAGE}>"))
+                .map_err(|_| IMAP_ERROR)?;
+            result
+                .iter()
+                .find_map(|part| part.body())
+                .map(<[u8]>::to_vec)
+        } else {
+            None
+        };
+        let (mut message, raw, html) = match bytes {
+            Some(raw) => {
+                let (decoded, html) = parse_message(&raw, base, true);
+                let raw = (!decoded.attachments.is_empty()).then_some(raw);
+                (decoded, raw, html)
+            }
+            None if previous.is_some() => {
+                let mut decoded = previous.expect("existing cached message").clone();
+                decoded.unread = base.unread;
+                decoded.starred = base.starred;
+                if item.size.is_some_and(|size| size > MAX_MESSAGE) {
+                    decoded.html_version = crate::mail_html::CACHE_VERSION;
+                }
+                (decoded, None, None)
+            }
+            None => {
+                let (mut decoded, _) =
+                    parse_message(item.header().unwrap_or_default(), base, false);
+                decoded.body = "The message body is unavailable in the local mailbox.".into();
+                (decoded, None, None)
+            }
+        };
+        let tx = db.transaction().map_err(store::db_error)?;
+        if folder == "sent" && !message.message_id.is_empty() {
+            if message.bcc.is_empty() {
+                message.bcc = previous
+                    .map(|message| message.bcc.clone())
+                    .unwrap_or_default();
+                if message.bcc.is_empty() {
+                    message.bcc = tx
+                        .query_row(
+                            "SELECT COALESCE(json_extract(json, '$.bcc'), '') FROM messages
+                         WHERE account=?1 AND folder='sent' AND remote IS NULL
+                           AND json_extract(json, '$.messageId')=?2",
+                            params![account.id, message.message_id],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .optional()
+                        .map_err(store::db_error)?
+                        .unwrap_or_default();
+                }
+            }
+            tx.execute(
+                "DELETE FROM messages WHERE account=?1 AND folder='sent' AND remote IS NULL AND json_extract(json, '$.messageId')=?2",
+                params![account.id, message.message_id],
+            ).map_err(store::db_error)?;
+        }
+        store::upsert(&tx, &message, Some(&remote), raw.as_deref()).map_err(store::db_error)?;
+        if let Some(html) = html {
+            store::write_formatted(&tx, &id, &html)?;
+        }
+        tx.commit().map_err(store::db_error)?;
+    }
+    if let Some(receiver) = bimi_receiver {
+        if !db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM bimi_indicators WHERE id=?1)",
+                [&id],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(store::db_error)?
+        {
+            if let Some(headers) = item.header() {
+                let png = crate::avatar::bimi_thumbnail(headers, receiver);
+                db.execute(
+                    "INSERT OR IGNORE INTO bimi_indicators VALUES (?1, ?2)",
+                    params![id, png],
+                )
+                .map_err(store::db_error)?;
+            }
+        }
+    }
+    Ok(id)
+}
+
+#[derive(serde::Serialize)]
+pub struct OlderMail {
+    pub messages: Vec<Message>,
+    pub more: bool,
+}
+
+pub fn load_older(
+    db: &mut Connection,
+    account: &Account,
+    password: &str,
+    folder: &str,
+    limit: usize,
+) -> Result<OlderMail> {
+    let empty = OlderMail {
+        messages: Vec::new(),
+        more: false,
+    };
+    let mut session = login(account, password)?;
+    let name = if let Some(encoded) = folder.strip_prefix("custom:") {
+        let name = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .filter(|value| {
+                !value.is_empty() && value.len() <= 2048 && !value.chars().any(char::is_control)
+            })
+            .ok_or("Invalid IMAP history folder.")?;
+        let mailboxes = session.list(Some(""), Some("*")).map_err(|_| IMAP_ERROR)?;
+        if !mailboxes.iter().any(|item| {
+            item.name() == name && !item.attributes().contains(&NameAttribute::NoSelect)
+        }) {
+            return Ok(empty);
+        }
+        name
+    } else {
+        let Some(name) = folder_names(&mut session)?.remove(folder) else {
+            return Ok(empty);
+        };
+        name
+    };
+    let selected = session.examine(&name).map_err(|_| IMAP_ERROR)?;
+    let validity = selected
+        .uid_validity
+        .ok_or("The server returned a mailbox without a stable identity.")?;
+    let oldest: Option<u32> = db.query_row(
+        "SELECT MIN(json_extract(remote, '$.uid')) FROM messages
+         WHERE account=?1 AND folder=?2 AND json_extract(remote, '$.validity')=?3 AND json_extract(remote, '$.mailbox')=?4",
+        params![account.id, folder, validity, name], |row| row.get(0),
+    ).map_err(store::db_error)?;
+    if oldest == Some(1) {
+        return Ok(empty);
+    }
+    if selected.exists == 0 {
+        return Ok(empty);
+    }
+    let previous_sequence = match oldest {
+        Some(uid) => session
+            .uid_fetch(uid.to_string(), "(UID)")
+            .map_err(|_| IMAP_ERROR)?
+            .iter()
+            .find(|item| item.uid == Some(uid))
+            .map(|item| item.message.saturating_sub(1)),
+        None => Some(selected.exists),
+    };
+    if previous_sequence == Some(0) {
+        return Ok(empty);
+    }
+    const FIELDS: &str = "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER])";
+    let header_batch = if let Some(end) = previous_sequence {
+        let start = end.saturating_sub(limit as u32 - 1).max(1);
+        let batch = session
+            .fetch(format!("{start}:{end}"), FIELDS)
+            .map_err(|_| IMAP_ERROR)?;
+        let usable = batch.iter().any(|item| {
+            item.uid
+                .is_some_and(|uid| oldest.is_none_or(|oldest| uid < oldest))
+                && !item.flags().contains(&Flag::Deleted)
+        });
+        usable.then_some((batch, start > 1))
+    } else {
+        None
+    };
+    let (batch, more) = if let Some(batch) = header_batch {
+        batch
+    } else {
+        // A server-side deletion can remove the UID cursor between pages.
+        let query = oldest.map_or_else(
+            || "NOT DELETED".into(),
+            |uid| format!("UID 1:{} NOT DELETED", uid - 1),
+        );
+        let mut uids: Vec<u32> = session
+            .uid_search(query)
+            .map_err(|_| IMAP_ERROR)?
+            .into_iter()
+            .collect();
+        uids.sort_unstable_by(|a, b| b.cmp(a));
+        let more = uids.len() > limit;
+        uids.truncate(limit);
+        if uids.is_empty() {
+            return Ok(empty);
+        }
+        let uid_set = uids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        (
+            session.uid_fetch(uid_set, FIELDS).map_err(|_| IMAP_ERROR)?,
+            more,
+        )
+    };
+    let receiver = if matches!(folder, "inbox" | "archive") {
+        store::bimi_receiver(db, &account.id)?
+    } else {
+        None
+    };
+    let mut messages = Vec::new();
+    let mut items: Vec<_> = batch
+        .iter()
+        .filter(|item| !item.flags().contains(&Flag::Deleted))
+        .collect();
+    items.sort_unstable_by_key(|item| std::cmp::Reverse(item.uid));
+    for item in items {
+        let Some(uid) = item
+            .uid
+            .filter(|uid| oldest.is_none_or(|oldest| *uid < oldest))
+        else {
+            continue;
+        };
+        let id = cache_fetch(
+            db,
+            &mut session,
+            account,
+            folder,
+            &name,
+            validity,
+            item,
+            uid,
+            receiver.as_deref(),
+        )?;
+        messages.push(store::message_and_remote(db, &id)?.0);
+    }
+    let _ = session.logout();
+    Ok(OlderMail {
+        more: more && !messages.is_empty(),
+        messages,
+    })
 }
 
 pub fn refresh(db: &mut Connection, account: &Account, password: &str) -> Result<()> {

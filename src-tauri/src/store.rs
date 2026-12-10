@@ -149,6 +149,29 @@ pub fn initialize(db: &mut Connection) -> rusqlite::Result<()> {
              remote TEXT, raw BLOB
          );
          CREATE INDEX IF NOT EXISTS messages_account_folder ON messages (account, folder);
+         CREATE VIRTUAL TABLE IF NOT EXISTS mail_search USING fts5(
+             sender, address, recipients, subject, body, tokenize='unicode61 remove_diacritics 2'
+         );
+         CREATE TRIGGER IF NOT EXISTS mail_search_insert AFTER INSERT ON messages BEGIN
+             INSERT INTO mail_search(rowid, sender, address, recipients, subject, body)
+             VALUES (new.rowid, json_extract(new.json, '$.sender'), json_extract(new.json, '$.address'),
+                 json_extract(new.json, '$.to'), json_extract(new.json, '$.subject'), json_extract(new.json, '$.body'));
+         END;
+         CREATE TRIGGER IF NOT EXISTS mail_search_delete AFTER DELETE ON messages BEGIN
+             DELETE FROM mail_search WHERE rowid=old.rowid;
+         END;
+         CREATE TRIGGER IF NOT EXISTS mail_search_update AFTER UPDATE OF json ON messages
+         WHEN json_extract(old.json, '$.sender') IS NOT json_extract(new.json, '$.sender')
+             OR json_extract(old.json, '$.address') IS NOT json_extract(new.json, '$.address')
+             OR json_extract(old.json, '$.to') IS NOT json_extract(new.json, '$.to')
+             OR json_extract(old.json, '$.subject') IS NOT json_extract(new.json, '$.subject')
+             OR json_extract(old.json, '$.body') IS NOT json_extract(new.json, '$.body')
+         BEGIN
+             DELETE FROM mail_search WHERE rowid=old.rowid;
+             INSERT INTO mail_search(rowid, sender, address, recipients, subject, body)
+             VALUES (new.rowid, json_extract(new.json, '$.sender'), json_extract(new.json, '$.address'),
+                 json_extract(new.json, '$.to'), json_extract(new.json, '$.subject'), json_extract(new.json, '$.body'));
+         END;
          CREATE TABLE IF NOT EXISTS message_html (
              id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
              body TEXT NOT NULL
@@ -156,6 +179,10 @@ pub fn initialize(db: &mut Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS contacts (
              book TEXT NOT NULL, key TEXT NOT NULL, email TEXT NOT NULL, name TEXT NOT NULL,
              PRIMARY KEY (book, key)
+         );
+         CREATE TABLE IF NOT EXISTS calendar_connections (
+             account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+             json TEXT NOT NULL
          );
          CREATE TABLE IF NOT EXISTS contact_preferences (
              book TEXT PRIMARY KEY, enabled INTEGER NOT NULL
@@ -179,6 +206,18 @@ pub fn initialize(db: &mut Connection) -> rusqlite::Result<()> {
          );",
     )?;
     let tx = db.transaction()?;
+    if tx.execute(
+        "INSERT OR IGNORE INTO metadata VALUES ('mail_search_seeded', '1')",
+        [],
+    )? == 1
+    {
+        tx.execute(
+            "INSERT INTO mail_search(rowid, sender, address, recipients, subject, body)
+             SELECT rowid, json_extract(json, '$.sender'), json_extract(json, '$.address'),
+                 json_extract(json, '$.to'), json_extract(json, '$.subject'), json_extract(json, '$.body')
+             FROM messages", [],
+        )?;
+    }
     tx.execute(
         "INSERT OR IGNORE INTO metadata SELECT 'real_account_connected', '1'
          WHERE EXISTS (SELECT 1 FROM accounts)",
@@ -222,6 +261,61 @@ pub fn list(db: &Connection, account: &str) -> Result<Vec<Message>> {
         .map_err(db_error)?;
     let rows = statement
         .query_map([account], |row| decode(row.get(0)?))
+        .map_err(db_error)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+}
+
+pub fn recent(db: &Connection, account: &str, retained: &[String]) -> Result<Vec<Message>> {
+    let ids =
+        serde_json::to_string(retained).map_err(|_| "Couldn’t load the current mail page.")?;
+    let mut statement = db
+        .prepare(
+            "SELECT json FROM (SELECT id, json, row_number() OVER (
+            PARTITION BY folder ORDER BY COALESCE(julianday(json_extract(json, '$.date')),0) DESC, id DESC
+         ) AS position FROM messages WHERE account=?1 AND folder NOT LIKE 'custom:%')
+         WHERE position<=50 OR id IN (SELECT value FROM json_each(?2))",
+        )
+        .map_err(db_error)?;
+    let rows = statement
+        .query_map(params![account, ids], |row| decode(row.get(0)?))
+        .map_err(db_error)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+}
+
+pub fn older_cached(
+    db: &Connection,
+    account: &str,
+    folder: &str,
+    before: &str,
+) -> Result<Vec<Message>> {
+    let mut statement = db.prepare(
+        "WITH anchor AS (SELECT COALESCE(julianday(json_extract(json, '$.date')),0) date FROM messages WHERE account=?1 AND folder=?2 AND id=?3)
+         SELECT json FROM messages, anchor WHERE account=?1 AND folder=?2
+           AND (COALESCE(julianday(json_extract(json, '$.date')),0), id) < (anchor.date, ?3)
+         ORDER BY COALESCE(julianday(json_extract(json, '$.date')),0) DESC, id DESC LIMIT 50",
+    ).map_err(db_error)?;
+    let rows = statement
+        .query_map(params![account, folder, before], |row| decode(row.get(0)?))
+        .map_err(db_error)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+}
+
+pub fn search_cached(db: &Connection, account: &str, query: &str) -> Result<Vec<Message>> {
+    if query.trim().is_empty() || query.len() > 400 {
+        return Ok(Vec::new());
+    }
+    let tokens = query
+        .split_whitespace()
+        .map(|token| format!(r#""{}"*"#, token.replace('"', r#""""#)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut statement = db.prepare(
+        "SELECT messages.json FROM mail_search JOIN messages ON messages.rowid=mail_search.rowid
+         WHERE mail_search MATCH ?2 AND messages.account=?1
+         ORDER BY COALESCE(julianday(json_extract(messages.json, '$.date')),0) DESC, messages.id DESC LIMIT 150",
+    ).map_err(db_error)?;
+    let rows = statement
+        .query_map(params![account, tokens], |row| decode(row.get(0)?))
         .map_err(db_error)?;
     rows.collect::<rusqlite::Result<_>>().map_err(db_error)
 }
@@ -501,7 +595,7 @@ pub fn encode(value: &impl Serialize) -> String {
     serde_json::to_string(value).expect("serializable mailbox value")
 }
 
-fn decode<T: serde::de::DeserializeOwned>(json: String) -> rusqlite::Result<T> {
+pub(crate) fn decode<T: serde::de::DeserializeOwned>(json: String) -> rusqlite::Result<T> {
     serde_json::from_str(&json).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
     })

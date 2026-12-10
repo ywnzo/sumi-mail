@@ -1,10 +1,13 @@
+import { createPlugins } from './plugins.js';
+import { cleanMailLabel } from './mail-text.js';
 import { call, native } from './api.js';
 import { createLauncher } from './launcher.js';
+import { createCalendar } from './calendar.js';
 import { createContactBook } from './contacts.js';
 import { initRecipientSuggestions } from './recipient-suggestions.js';
 import { sameReaderContent } from './reader-content.js';
 import { initWindowChrome } from './window-chrome.js';
-import { createFormattedReader } from './formatted-mail.js';
+import { createFormattedReader, openMailLink } from './formatted-mail.js';
 import { createAccountSetup } from './onboarding.js';
 import { icon } from './icons.js';
 import { replyAllRecipients } from './reply-recipients.js';
@@ -29,6 +32,7 @@ let currentDraft;
 let composeBusy = false;
 initRecipientSuggestions(composeForm, () => currentDraft?.account);
 const contactBook = createContactBook({ confirm: confirmAction, errorMessage });
+const calendar = createCalendar({ confirm: confirmAction, errorMessage });
 let toastTimer;
 let lastRendered = null;
 let lastContent;
@@ -66,32 +70,100 @@ const closeMessageMenu = initMessageMenu({
     const row = element.closest('.message-row[data-action="open"]');
     const reader = element.closest('.letter-header, #reader-toolbar');
     const id = row?.dataset.value || (reader ? state.selected : null);
-    const message = state.messages.find(item => item.id === id);
+    const message = visibleMessages().find(item => item.id === id);
     if (!message) return null;
     const anchor = row || element.closest('button:not([disabled])') || document.querySelector('.letter-title');
     return anchor ? { message, anchor, accountAddress: state.account.email } : null;
   },
   execute: (action, message) => {
     if (message.account !== state.account.id) return;
-    const latest = state.messages.find(item => item.id === message.id);
+    const latest = visibleMessages().find(item => item.id === message.id);
     if (!latest) return;
     void handleAction(action, latest.id, latest).catch(error => showToast(errorMessage(error)));
   },
 });
 
+const history = new Map();
+const retainedMail = new Set();
+let searchTimer;
+let searchVersion = 0;
+let cachedSearch;
+const historyButton = $('older-mail');
+const historyObserver = new IntersectionObserver(entries => {
+  if (entries.some(entry => entry.isIntersecting)) void loadOlder(false);
+}, { root: $('message-list'), rootMargin: '0px 0px 280px 0px' });
+historyObserver.observe(historyButton);
+historyButton.addEventListener('click', () => void loadOlder(true));
+
+function historyKey() {
+  const { id } = state.account;
+  if (!native || !id || id === 'demo' || state.query.trim() || state.unread
+      || !['inbox', 'sent', 'drafts', 'archive', 'trash'].includes(state.folder)) return null;
+  return id + ':' + state.folder;
+}
+
+function renderHistory() {
+  const key = historyKey();
+  const status = history.get(key);
+  historyButton.hidden = !key || status === 'end' || state.syncing.has(state.account.id);
+  historyButton.disabled = status === 'loading';
+  historyButton.textContent = status === 'loading' ? 'Loading older messages…'
+    : status === 'error' ? 'Retry loading older messages' : 'Load older messages';
+}
+
+async function loadOlder(manual) {
+  const key = historyKey();
+  const { account: { id: account }, folder } = state;
+  const status = history.get(key);
+  if (!key || status === 'end' || status === 'loading' || state.syncing.has(account)
+      || (!manual && (status === 'error' || state.oldest || !state.messages.some(message => message.folder === folder)))) return;
+  history.set(key, 'loading');
+  renderHistory();
+  try {
+    const currentRows = visibleMessages();
+    const before = (state.oldest ? currentRows[0] : currentRows.at(-1))?.id;
+    const { messages, more } = await call('load_older_mail', { account, folder, before });
+    if (state.account.id === account) {
+      const known = new Set(state.messages.map(message => message.id));
+      for (const message of messages) retainedMail.add(message.id);
+      state.messages.push(...messages.filter(message => !known.has(message.id)));
+      render();
+    }
+    history.set(key, more ? 'ready' : 'end');
+    // Reobserve only when a new page exists, so short viewports can fill naturally.
+    if (more && messages.length && historyKey() === key) {
+      historyObserver.unobserve(historyButton);
+      historyObserver.observe(historyButton);
+    }
+  } catch (error) {
+    history.set(key, 'error');
+    if (historyKey() === key) showToast(errorMessage(error));
+  } finally {
+    renderHistory();
+  }
+}
+
 function availableAccounts() {
   return state.sampleAvailable ? [demo, ...state.accounts] : state.accounts;
 }
 
+const messageDates = new WeakMap();
+function messageDate(message) {
+  if (!messageDates.has(message)) messageDates.set(message, Date.parse(message.date));
+  return messageDates.get(message);
+}
+
 function visibleMessages() {
   const query = state.query.trim().toLocaleLowerCase();
-  return state.messages.filter(message => {
+  const source = query && cachedSearch?.query === query ? cachedSearch.messages : state.messages;
+  return source.filter(message => {
     if (state.unread && !message.unread) return false;
+    if (query && cachedSearch?.query === query) return true;
     if (query) return [message.sender, message.address, message.to, message.subject, message.body]
       .some(value => value.toLocaleLowerCase().includes(query));
     if (state.folder === 'starred') return message.starred && message.folder !== 'trash';
     return message.folder === state.folder || message.label === state.folder && message.folder === 'inbox';
-  }).sort((a, b) => ((new Date(a.date) - new Date(b.date)) || a.id.localeCompare(b.id)) * (state.oldest ? 1 : -1));
+  }).sort((a, b) => ((messageDate(a) - messageDate(b)) || ((a.id > b.id) - (a.id < b.id))) * (state.oldest ? 1 : -1));
 }
 
 function clearSelection() {
@@ -191,6 +263,7 @@ function render() {
   const value = focus?.dataset.value;
   renderNavigation(state);
   renderList(state, list);
+  renderHistory();
   const contentChanged = !sameReaderContent(lastContent, message ?? null);
   renderReader(message, index, list.length, contentChanged, state.account.email);
   if (contentChanged) {
@@ -267,9 +340,10 @@ $('contact-photo-file').addEventListener('change', async event => {
 
 async function reload() {
   const account = state.account.id;
-  const messages = account ? await call('list_messages', { account }) : [];
+  const messages = account ? await call('list_messages', { account, retained: [...retainedMail] }) : [];
   if (state.account.id === account) {
     state.messages = messages;
+    if (cachedSearch) queueCachedSearch();
     render();
     void reloadAvatars(account).catch(() => {});
   }
@@ -285,6 +359,10 @@ async function switchAccount(id, syncAfter = true) {
   clearSelection();
   state.account = account;
   state.messages = [];
+  retainedMail.clear();
+  history.clear();
+  searchVersion++;
+  cachedSearch = undefined;
   state.avatars = null;
   avatarRequest++;
   state.folder = 'inbox';
@@ -353,7 +431,7 @@ function toggleNav(open) {
 }
 
 async function openMessage(id, fromList = false) {
-  const message = state.messages.find(item => item.id === id);
+  const message = visibleMessages().find(item => item.id === id);
   if (!message) return;
   state.selected = id;
   workspace.classList.add('reading');
@@ -380,7 +458,9 @@ async function changeMessage(message, action) {
   const flags = await call('update_message', { id: message.id, action });
   if (state.account.id !== message.account) return;
   if (flags) {
-    state.messages = state.messages.map(item => item.id === flags.id ? { ...item, unread: flags.unread, starred: flags.starred } : item);
+    const apply = item => item.id === flags.id ? { ...item, unread: flags.unread, starred: flags.starred } : item;
+    state.messages = state.messages.map(apply);
+    if (cachedSearch) cachedSearch.messages = cachedSearch.messages.map(apply);
     render();
   } else {
     await reload();
@@ -466,6 +546,10 @@ async function finishCompose(send) {
 
 composeForm.addEventListener('submit', event => { event.preventDefault(); void finishCompose(true); });
 composer.addEventListener('cancel', event => { event.preventDefault(); void finishCompose(false); });
+window.__TAURI__?.event?.listen?.('sumi-tray-quit', async () => {
+  if (composer.open) await finishCompose(false);
+  if (!composer.open) await call('quit_sumi');
+}).catch(error => showToast(errorMessage(error)));
 $('file-input').addEventListener('change', async event => {
   const files = Array.from(event.target.files);
   event.target.value = '';
@@ -571,6 +655,15 @@ function confirmAction(title, detail, action) {
   });
 }
 
+async function openAttachment(message, index) {
+  if (!message) return;
+  if (!native && message.account === 'demo' && message.id === 'garden' && Number(index) === 0) {
+    $('preview').showModal();
+    return;
+  }
+  await call('open_attachment', { id: message.id, index: Number(index) });
+}
+
 async function download(message, index) {
   if (!message) return;
   if (!native && message.id === 'garden') {
@@ -584,9 +677,35 @@ async function download(message, index) {
   showToast(`Saved to Downloads · ${filename}`);
 }
 
+setInterval(() => {
+  if (state.query.trim() && !document.hidden) queueCachedSearch();
+}, 30_000);
+
+function queueCachedSearch() {
+  clearTimeout(searchTimer);
+  const version = ++searchVersion;
+  const account = state.account.id;
+  const query = state.query.trim().toLocaleLowerCase();
+  if (native && account && account !== 'demo' && query) {
+    searchTimer = setTimeout(async () => {
+      try {
+        const messages = await call('search_cached_mail', { account, query });
+        if (version !== searchVersion || state.account.id !== account || state.query.trim().toLocaleLowerCase() !== query) return;
+        cachedSearch = { query, messages };
+        if (!messages.some(message => message.id === state.selected)) state.selected = messages[0]?.id ?? null;
+        render();
+      } catch (error) {
+        if (version === searchVersion) showToast(errorMessage(error));
+      }
+    }, 160);
+  }
+}
+
 $('search').addEventListener('input', event => {
   clearSelection();
   state.query = event.target.value;
+  cachedSearch = undefined;
+  queueCachedSearch();
   workspace.classList.remove('reading');
   render();
 });
@@ -640,6 +759,15 @@ const launcher = createLauncher({
   },
 });
 
+const plugins = createPlugins({
+  account: () => state.account.id,
+  openCalendar: () => state.account.id ? calendar.open(state.account) : accountSetup.open(),
+  openLauncher: () => launcher.open(),
+  confirm: confirmAction,
+  notify: showToast,
+  errorMessage,
+});
+
 function launcherShortcut(event) {
   if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.repeat || event.isComposing
       || (event.code !== 'Space' && event.key !== ' ')) return false;
@@ -656,6 +784,8 @@ function launcherCommands(searching) {
     command('New message', 'compose', 'compose', 'Mail', 'write compose send email'),
     command('Open Inbox', 'inbox', 'folder', 'Mailbox', 'mailbox go folder', 'inbox'),
     command('Search mail', 'search', 'search', 'Mail', 'find filter'),
+    command('Manage plugins', 'extensions', 'extensions', 'Plugins', 'install workspace CSS extensions'),
+    ...plugins.commands(),
     command('Open contacts', 'contacts', 'contacts', 'Mail', 'contact book address recipients'),
     command('Open settings', 'settings', 'settings', 'Settings', 'preferences config configuration appearance'),
     command('Open mail assistant', 'chat', 'assistant', 'Mail', 'AI chat summarize draft'),
@@ -705,7 +835,10 @@ function launcherCommands(searching) {
       command(current.unread ? 'Mark message as read' : 'Mark message as unread', 'unread', current.unread ? 'read' : 'unread', 'Current message'),
       command('Next message', 'down', 'next', 'Current message'),
       command('Previous message', 'up', 'previous', 'Current message'),
-      ...current.attachments.map((file, index) => command(`Download ${file.name}`, 'download', 'download', 'Attachment', 'save attachment', String(index))),
+      ...current.attachments.flatMap((file, index) => [
+        command(`Open ${file.name}`, 'paperclip', 'open-attachment', 'Attachment', 'view attachment', String(index)),
+        command(`Download ${file.name}`, 'download', 'download', 'Attachment', 'save attachment', String(index)),
+      ]),
     );
     if (formattedReader.canLoadImages()) {
       commands.push(command('Show images', 'image', 'email-images', 'Current message', 'external hosted pictures'));
@@ -720,10 +853,19 @@ function launcherCommands(searching) {
   }
   if (searching) {
     commands.push(...state.messages.map(message =>
-      command(message.subject || '(No subject)', 'mail', 'open-from-launcher', 'Message', `${message.sender} ${message.address} ${message.folder}`, message.id)));
+      command(cleanMailLabel(message.subject) || '(No subject)', 'mail', 'open-from-launcher', 'Message', `${message.sender} ${message.address} ${message.folder}`, message.id)));
   }
   return commands;
 }
+
+function handlePlainLink(event) {
+  const link = event.target.closest('#letter-plain a[href]');
+  if (!link || (event.type === 'auxclick' && event.button !== 1)) return;
+  event.preventDefault();
+  openMailLink(link.href, event, error => showToast(errorMessage(error)));
+}
+$('reader-content').addEventListener('click', handlePlainLink);
+$('reader-content').addEventListener('auxclick', handlePlainLink);
 
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
@@ -733,7 +875,7 @@ document.addEventListener('click', event => {
     selectMessage(value, event.shiftKey);
     return;
   }
-  const message = state.messages.find(item => item.id === state.selected);
+  const message = visibleMessages().find(item => item.id === state.selected);
   void handleAction(action, value, message).catch(error => showToast(errorMessage(error)));
 });
 
@@ -758,7 +900,12 @@ async function copySender(address) {
 
 async function handleAction(action, value, message) {
   switch (action) {
-    case 'open': return openMessage(value, true);
+    case 'open': plugins.close(); return openMessage(value, true);
+    case 'extensions': return plugins.showManager();
+    case 'extension-open':
+      if (narrowNav.matches) toggleNav(false);
+      return plugins.open(value);
+    case 'extension-command': return plugins.open(...value.split(':'));
     case 'select-message': return selectMessage(message?.id, false, true);
     case 'toggle-selection':
       if (state.moving) return;
@@ -771,7 +918,7 @@ async function handleAction(action, value, message) {
     case 'bulk-trash': return moveChecked('trash');
     case 'copy-sender': return message?.address && copySender(message.address);
     case 'open-from-launcher': {
-      const match = state.messages.find(item => item.id === value);
+      const match = visibleMessages().find(item => item.id === value);
       if (!match) return;
       await handleAction('folder', match.folder);
       return openMessage(value, true);
@@ -807,6 +954,7 @@ async function handleAction(action, value, message) {
       else setPreference('sidebar', workspace.dataset.sidebar === 'expanded' ? 'collapsed' : 'expanded');
       return;
     case 'folder':
+      plugins.close();
       clearSelection();
       state.folder = value;
       state.query = '';
@@ -836,6 +984,7 @@ async function handleAction(action, value, message) {
     case 'remove-file': currentDraft.files.splice(Number(value), 1); showFiles(); return;
     case 'assistant': mailAssistant.open(); return;
     case 'contacts': return contactBook.open(state.account.id);
+    case 'calendar': return state.account.id ? calendar.open(state.account) : accountSetup.open();
     case 'settings':
       renderAccounts();
       $('settings').showModal();
@@ -856,6 +1005,7 @@ async function handleAction(action, value, message) {
       return;
     case 'shortcuts': $('shortcuts').showModal(); return;
     case 'preview': $('preview').showModal(); return;
+    case 'open-attachment': return openAttachment(message, value);
     case 'download': return download(message, value);
     case 'sync': return sync(true);
   }
@@ -890,7 +1040,7 @@ document.addEventListener('keydown', event => {
   const action = { n: 'compose', j: 'next', k: 'previous', r: 'reply' }[event.key.toLowerCase()];
   if (!action || (action === 'reply' && !state.selected)) return;
   event.preventDefault();
-  const message = state.messages.find(item => item.id === state.selected);
+  const message = visibleMessages().find(item => item.id === state.selected);
   void handleAction(action, undefined, message).catch(error => showToast(errorMessage(error)));
 });
 

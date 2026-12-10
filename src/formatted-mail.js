@@ -9,6 +9,12 @@ const frameSource = `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <link rel="stylesheet" href="${frameStyle}"><title>Formatted email</title>
   </head><body><main id="email-content"></main></body></html>`;
 
+export function openMailLink(href, event, onError) {
+  if (!event.isTrusted) return;
+  if (native) void call('open_email_link', { url: href }).catch(onError);
+  else window.open(href, '_blank', 'noopener,noreferrer');
+}
+
 export function createFormattedReader({ shortcut, onError }) {
   let selected;
   let formatted;
@@ -40,12 +46,6 @@ export function createFormattedReader({ shortcut, onError }) {
     $('letter-format').querySelector('[data-action="toggle-format"] span').textContent = 'Read as plain text';
   }
 
-  function openLink(href, event) {
-    if (!event.isTrusted) return;
-    if (native) void call('open_email_link', { url: href }).catch(onError);
-    else window.open(href, '_blank', 'noopener,noreferrer');
-  }
-
   function prepareLinks(fragment) {
     for (const link of fragment.querySelectorAll('a[href]')) {
       const href = link.getAttribute('href');
@@ -54,8 +54,8 @@ export function createFormattedReader({ shortcut, onError }) {
       link.tabIndex = 0;
       link.setAttribute('role', 'link');
       link.title = href;
-      link.addEventListener('click', event => openLink(href, event));
-      link.addEventListener('keydown', event => { if (event.key === 'Enter') openLink(href, event); });
+      link.addEventListener('click', event => openMailLink(href, event, onError));
+      link.addEventListener('keydown', event => { if (event.key === 'Enter') openMailLink(href, event, onError); });
     }
   }
 
