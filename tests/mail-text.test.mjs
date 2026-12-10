@@ -23,6 +23,24 @@ test('plain mail links only to web addresses and keeps surrounding punctuation',
   assert.equal(mailInline('[launch](javascript:alert(1))').length, 1);
 });
 
+test('plain mail shortens exposed long URLs without changing their destinations', () => {
+  const href = 'https://example.com/orders/details?tracking=' + 'abc'.repeat(100) + '#receipt';
+  const tokens = mailInline(`Order [${href}]. [${href}](${href}) [View order](${href})`);
+  assert.deepEqual(tokens.filter(token => token.kind === 'link'), [
+    { kind: 'link', text: 'example.com/orders/details…', href },
+    { kind: 'link', text: 'example.com/orders/details…', href },
+    { kind: 'link', text: 'View order', href },
+  ]);
+  assert.equal(tokens[2].text, ']. ');
+
+  const longPath = 'https://br-cdn.example.com/orders/' + 'abc'.repeat(100) + '/click';
+  const [link] = mailInline(longPath);
+  assert.equal(link.href, longPath);
+  assert.match(link.text, /^br-cdn\.example\.com\/orders\/.*…$/u);
+  assert.ok(link.text.length <= 56);
+  assert.equal(mailInline('https://example.com/help')[0].text, 'https://example.com/help');
+  assert.equal(mailInline('`' + href + '`')[0].text, href);
+});
 
 test('plain mail omits visible Outlook conditional-comment tokens', () => {
   const source = "Visible sentence.\n<!--[if !mso]><!-->\n<!--[if false]><!-->\nThe actual message.\n<!--<![endif]-->";

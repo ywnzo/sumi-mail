@@ -25,6 +25,19 @@ function webAddress(text) {
   return null;
 }
 
+function compactLinkText(text, href) {
+  const limit = 56;
+  const shown = text.trim();
+  if (shown.length <= limit || webAddress(shown) !== href) return text;
+
+  const { host, pathname, search, hash } = new URL(href);
+  const path = pathname === '/' ? '' : pathname;
+  const pathBudget = Math.max(0, limit - host.length - 1);
+  const preview = path.slice(0, pathBudget).replace(/%[\da-f]?$/i, '');
+  const omitted = preview !== path || search || hash;
+  return host + preview + (omitted ? '…' : '');
+}
+
 function trimUrl(text) {
   let url = text.replace(/[.,!?;:]+$/u, '');
   for (const [open, close] of [['(', ')'], ['[', ']'], ['{', '}']]) {
@@ -51,7 +64,7 @@ export function mailInline(value) {
       const shown = bare ? trimUrl(bare) : target;
       const href = webAddress(shown);
       if (href && (!bare || !/[\p{L}\p{N}_@]/u.test(value[match.index - 1] || ''))) {
-        tokens.push({ kind: 'link', text: label || shown, href });
+        tokens.push({ kind: 'link', text: compactLinkText(label || shown, href), href });
         if (bare) text(bare.slice(shown.length));
       } else text(match[0]);
     } else if (code) tokens.push({ kind: 'code', text: code.slice(1, -1) });
@@ -179,11 +192,15 @@ export function visibleEmailText(source, document) {
     }
     const readableTag = layoutBlocks.has(tag) ? 'div' : readableTags.has(tag) ? tag : null;
     const element = readableTag ? document.createElement(readableTag) : destination;
+    for (const child of node.childNodes) append(child, element);
     if (readableTag === 'a' && node.getAttribute('role') === 'link') {
       const href = webAddress(node.title);
-      if (href) element.setAttribute('href', href);
+      if (href) {
+        element.setAttribute('href', href);
+        const label = compactLinkText(element.textContent, href);
+        if (label !== element.textContent) element.textContent = label;
+      }
     }
-    for (const child of node.childNodes) append(child, element);
     if (readableTag) destination.append(element);
     if (tag === 'td' || tag === 'th') destination.append(document.createTextNode(' '));
   }
