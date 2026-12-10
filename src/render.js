@@ -56,17 +56,17 @@ function renderSelection(state, messages) {
   const count = eligible.filter(message => state.checked.has(message.id)).length;
   $('message-list').closest('.list-pane').toggleAttribute('data-selecting', state.selecting);
   const mode = $('toggle-selection');
-  mode.disabled = state.moving || (!state.selecting && !eligible.length);
+  mode.disabled = (!state.selecting && !eligible.length);
   mode.setAttribute('aria-pressed', String(state.selecting));
   mode.title = state.selecting ? 'Exit message selection' : 'Select messages';
   $('message-filters').hidden = state.selecting;
   $('bulk-actions').hidden = !state.selecting;
   const all = $('bulk-actions').querySelector('[data-action="select-visible"]');
-  all.disabled = state.moving || !eligible.length;
+  all.disabled = !eligible.length;
   all.setAttribute('aria-pressed', count === 0 ? 'false' : count === eligible.length ? 'true' : 'mixed');
-  $('selection-count').textContent = state.moving ? 'Moving…' : `${count} selected`;
+  $('selection-count').textContent = `${count} selected`;
   for (const [action, folder] of [['bulk-archive', 'archive'], ['bulk-trash', 'trash']]) {
-    $('bulk-actions').querySelector(`[data-action="${action}"]`).disabled = state.moving ||
+    $('bulk-actions').querySelector(`[data-action="${action}"]`).disabled =
       !eligible.some(message => state.checked.has(message.id) && message.folder !== folder);
   }
 }
@@ -137,11 +137,14 @@ function messageRowView(message) {
   const view = {
     day: validDate ? dayKey(date) : '',
     date,
-    markup: `<button class="message-row ${message.unread ? 'unread' : ''}" data-action="open" data-value="${escape(message.id)}" aria-label="${escape(`${message.unread ? 'Unread, ' : ''}${name}, ${subject}`)}">
-      <span class="avatar" aria-hidden="true">${escape(initials(name))}</span>
+    markup: `<div class="message-item"><div class="message-surface"><button class="message-row ${message.unread ? 'unread' : ''}" data-action="open" data-value="${escape(message.id)}" aria-label="${escape(`${message.unread ? 'Unread, ' : ''}${name}, ${subject}`)}">
       <span class="row-text"><span class="row-top"><span class="sender-name">${escape(name)}</span>${message.unread ? '<span class="unread-dot"></span>' : ''}<time class="row-time">${validDate ? escape(time.format(date)) : ''}</time></span>
       <span class="row-subject"><span class="subject-text">${escape(subject)}</span>${message.attachments.length ? `<span data-icon>${icon('paperclip')}</span>` : message.starred ? `<span data-icon>${icon('star')}</span>` : ''}</span>
-      <span class="row-preview">${escape(preview)}</span></span></button>`,
+      <span class="row-preview">${escape(preview)}</span></span></button>
+      ${canSelectMessage(message)
+        ? `<button type="button" class="avatar message-avatar" data-action="select-avatar" data-value="${escape(message.id)}"
+            aria-label="${escape(`Select ${subject}`)}" aria-pressed="false">${escape(initials(name))}</button>`
+        : `<span class="avatar message-avatar" aria-hidden="true">${escape(initials(name))}</span>`}</div></div>`,
   };
   rowViews.set(message, view);
   return view;
@@ -174,8 +177,12 @@ function renderMessageRows(messages, state) {
       template.innerHTML = markup;
       entry = { markup, node: template.content.firstElementChild, avatar: '' };
     }
-    if (current && !entry.node.hasAttribute('aria-current')) entry.node.setAttribute('aria-current', 'true');
-    else if (!current && entry.node.hasAttribute('aria-current')) entry.node.removeAttribute('aria-current');
+    if (key.startsWith('message:')) {
+      entry.row ??= entry.node.querySelector('.message-row');
+      entry.avatarButton ??= entry.node.querySelector('button.message-avatar');
+      if (current && !entry.row.hasAttribute('aria-current')) entry.row.setAttribute('aria-current', 'true');
+      else if (!current && entry.row.hasAttribute('aria-current')) entry.row.removeAttribute('aria-current');
+    }
     next.set(key, entry);
     return entry;
   }
@@ -191,10 +198,13 @@ function renderMessageRows(messages, state) {
     const selectable = state.selecting && canSelectMessage(message);
     const pressed = String(state.checked.has(message.id));
     if (selectable) {
-      if (entry.node.getAttribute('aria-pressed') !== pressed) entry.node.setAttribute('aria-pressed', pressed);
-    } else if (entry.node.hasAttribute('aria-pressed')) entry.node.removeAttribute('aria-pressed');
-    const disabled = state.selecting && (!selectable || state.moving);
-    if (entry.node.disabled !== disabled) entry.node.disabled = disabled;
+      if (entry.row.getAttribute('aria-pressed') !== pressed) entry.row.setAttribute('aria-pressed', pressed);
+    } else if (entry.row.hasAttribute('aria-pressed')) entry.row.removeAttribute('aria-pressed');
+    if (entry.avatarButton && entry.avatarButton.getAttribute('aria-pressed') !== pressed) {
+      entry.avatarButton.setAttribute('aria-pressed', pressed);
+    }
+    const disabled = state.selecting && !selectable;
+    if (entry.row.disabled !== disabled) entry.row.disabled = disabled;
     updateAvatar(entry, messageAvatar(message, state.avatars));
   }
   const retained = new Set(Array.from(next.values(), entry => entry.node));

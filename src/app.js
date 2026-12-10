@@ -15,6 +15,8 @@ import { replyAllRecipients } from './reply-recipients.js';
 import { createRichEditor } from './rich-editor.js';
 import { initMessageMenu } from './message-menu.js';
 import { canSelectMessage, selectionRange, moveSelection } from './message-selection.js';
+import { reconcileMessageMove, swipeActionFor, swipeChoices } from './message-operations.js';
+import { initMessageSwipe } from './message-swipe.js';
 import { createMailAssistant, initAssistantSettings, initComposerAssistant } from './assistant.js';
 import { $, escape, folders, labels, iconButton, renderNavigation, renderList, renderReader, senderKey } from './render.js';
 
@@ -23,8 +25,11 @@ const disconnected = { id: '', name: 'No account connected', email: '' };
 const state = {
   account: demo, accounts: [], sampleAvailable: true, messages: [], avatars: null, folder: 'inbox', unread: false,
   query: '', oldest: false, selected: 'garden', syncing: new Set(),
-  selecting: false, checked: new Set(), moving: false,
+  selecting: false, checked: new Set(),
 };
+const pendingMoves = new Set();
+const pendingFlags = new Map();
+let mailboxRequest = 0;
 const workspace = $('workspace');
 const composer = $('composer');
 const composeForm = $('compose-form');
@@ -73,7 +78,7 @@ const mailAssistant = createMailAssistant({
 const closeMessageMenu = initMessageMenu({
   menu: $('message-menu'),
   findTarget: element => {
-    const row = element.closest('.message-row[data-action="open"]');
+    const row = element.closest('.message-item')?.querySelector('.message-row');
     const reader = element.closest('.letter-header, #reader-toolbar');
     const id = row?.dataset.value || (reader ? state.selected : null);
     const message = visibleMessages().find(item => item.id === id);
@@ -162,7 +167,10 @@ function messageDate(message) {
 function visibleMessages() {
   const query = state.query.trim().toLocaleLowerCase();
   const source = query && cachedSearch?.query === query ? cachedSearch.messages : state.messages;
-  return source.filter(message => {
+  return source.filter(message => !pendingMoves.has(message.id)).map(message => {
+    const flags = pendingFlags.get(message.id);
+    return flags ? { ...message, ...flags } : message;
+  }).filter(message => {
     if (state.unread && !message.unread) return false;
     if (query && cachedSearch?.query === query) return true;
     if (query) return [message.sender, message.address, message.to, message.subject, message.body]
@@ -180,7 +188,6 @@ function clearSelection() {
 }
 
 function selectMessage(id, range = false, force = false) {
-  if (state.moving) return;
   const list = visibleMessages();
   const target = list.find(message => message.id === id);
   if (!target || !canSelectMessage(target)) return;
@@ -201,7 +208,6 @@ function selectMessage(id, range = false, force = false) {
 }
 
 function selectVisible(toggle = true) {
-  if (state.moving) return;
   const list = visibleMessages();
   const ids = list.filter(canSelectMessage).map(message => message.id);
   const allSelected = ids.every(id => state.checked.has(id));
@@ -212,7 +218,6 @@ function selectVisible(toggle = true) {
 }
 
 async function moveChecked(operation) {
-  if (state.moving) return;
   const selection = moveSelection(visibleMessages(), state.checked, operation);
   const account = state.account.id;
   if (!selection.length) return;
@@ -225,30 +230,55 @@ async function moveChecked(operation) {
     if (!await confirmAction(title, 'You can move these messages back out of Trash.', 'Move to Trash')) return;
   }
   if (state.account.id !== account || !state.selecting || selection.some(entry => !state.checked.has(entry.id))) return;
-  state.moving = true;
-  renderList(state, visibleMessages());
-  try {
-    const result = await call('move_selected_messages', { account, selection, operation });
-    if (state.account.id !== account) return;
-    if (!result.warning) clearSelection();
-    else {
-      for (const id of result.moved) state.checked.delete(id);
-      rangeBase = undefined;
-    }
-    const count = result.moved.length;
-    const destination = operation === 'trash' ? 'Trash' : 'Archive';
-    const moved = `Moved ${count} ${count === 1 ? 'message' : 'messages'} to ${destination}.`;
-    showToast(result.warning ? [count ? moved : '', result.warning].filter(Boolean).join(' ') : moved);
-  } finally {
-    state.moving = false;
-    if (state.account.id === account) {
-      await reload();
-      if (!state.selecting && (document.activeElement === document.body || $('bulk-actions').contains(document.activeElement))) {
-        const toggle = $('toggle-selection');
-        (toggle.disabled ? $('search') : toggle).focus({ preventScroll: true });
-      }
-    } else render();
+  const selectedIds = new Set(selection.map(entry => entry.id));
+  const messages = visibleMessages().filter(message => selectedIds.has(message.id));
+  for (const id of selectedIds) state.checked.delete(id);
+  if (!state.checked.size) clearSelection();
+  const destination = operation === 'trash' ? 'Trash' : 'Archive';
+  return removeFromList(messages, () => call('move_selected_messages', { account, selection, operation }),
+    count => `Moved ${count} ${count === 1 ? 'message' : 'messages'} to ${destination}.`);
+}
+
+async function removeFromList(messages, execute, successNotice) {
+  if (!messages.length || messages.some(message => pendingMoves.has(message.id))) return;
+  const account = messages[0].account;
+  if (state.account.id !== account) return;
+  const search = cachedSearch?.query;
+  const cachedIds = new Set(state.messages.map(message => message.id));
+  const listSources = messages.filter(message => cachedIds.has(message.id));
+  const searchSources = search ? messages.filter(message => cachedSearch.messages.some(item => item.id === message.id)) : [];
+  const selected = state.selected;
+  if (messages.some(message => message.id === selected)) workspace.classList.remove('reading');
+  for (const { id } of messages) pendingMoves.add(id);
+  render();
+  if (!state.selecting && (document.activeElement === document.body || $('bulk-actions').contains(document.activeElement))) {
+    const toggle = $('toggle-selection');
+    (toggle.disabled ? $('search') : toggle).focus({ preventScroll: true });
   }
+  let moved = [];
+  let warning;
+  try {
+    ({ moved, warning } = await execute());
+  } catch (error) {
+    warning = errorMessage(error);
+  }
+  for (const { id } of messages) pendingMoves.delete(id);
+  if (state.account.id === account) {
+    ++mailboxRequest;
+    state.messages = reconcileMessageMove(state.messages, messages, moved);
+    if (warning) state.messages = reconcileMessageMove(state.messages, listSources, moved, true);
+    if (cachedSearch) {
+      cachedSearch.messages = reconcileMessageMove(cachedSearch.messages, messages, moved);
+      if (warning && cachedSearch.query === search) {
+        cachedSearch.messages = reconcileMessageMove(cachedSearch.messages, searchSources, moved, true);
+      }
+    }
+    render();
+    if (moved.length) void reload().catch(error => showToast(errorMessage(error)));
+    else if (!cachedSearch && state.query.trim()) queueCachedSearch();
+  }
+  const notice = [moved.length ? successNotice(moved.length) : '', warning].filter(Boolean).join(' ');
+  if (notice) showToast(notice);
 }
 
 function render() {
@@ -345,10 +375,11 @@ $('contact-photo-file').addEventListener('change', async event => {
 
 async function reload() {
   const account = state.account.id;
+  const request = ++mailboxRequest;
   const messages = account ? await call('list_messages', { account, retained: [...retainedMail] }) : [];
-  if (state.account.id === account) {
+  if (request === mailboxRequest && state.account.id === account) {
     state.messages = messages;
-    if (cachedSearch) queueCachedSearch();
+    if (state.query.trim()) queueCachedSearch();
     render();
     void reloadAvatars(account).catch(() => {});
   }
@@ -461,19 +492,36 @@ function step(offset) {
 }
 
 async function changeMessage(message, action) {
-  if (!message) return;
-  const flags = await call('update_message', { id: message.id, action });
-  if (state.account.id !== message.account) return;
-  if (flags) {
-    const apply = item => item.id === flags.id ? { ...item, unread: flags.unread, starred: flags.starred } : item;
-    state.messages = state.messages.map(apply);
-    if (cachedSearch) cachedSearch.messages = cachedSearch.messages.map(apply);
-    render();
-  } else {
-    await reload();
+  if (!message || pendingMoves.has(message.id)) return;
+  const notices = { archive: 'Message archived.', trash: 'Message moved to Trash.', inbox: 'Message moved to Inbox.' };
+  if (Object.hasOwn(notices, action)) {
+    if (message.folder === action) return;
+    return removeFromList([message], async () => {
+      await call('update_message', { id: message.id, action });
+      return { moved: [message.id] };
+    }, () => notices[action]);
   }
-  const notices = { archive: 'Message archived.', trash: 'Message moved to trash.', inbox: 'Message moved to inbox.' };
-  if (notices[action]) showToast(notices[action]);
+  const field = action === 'star' ? 'starred' : 'unread';
+  const optimistic = pendingFlags.get(message.id) ?? {};
+  if (Object.hasOwn(optimistic, field)) return;
+  optimistic[field] = action === 'star' ? !message.starred : action === 'unread';
+  pendingFlags.set(message.id, optimistic);
+  render();
+  try {
+    const flags = await call('update_message', { id: message.id, action });
+    if (state.account.id === message.account && flags) {
+      ++mailboxRequest;
+      ++searchVersion;
+      const apply = item => item.id === flags.id ? { ...item, [field]: flags[field] } : item;
+      state.messages = state.messages.map(apply);
+      if (cachedSearch) cachedSearch.messages = cachedSearch.messages.map(apply);
+      if (state.query.trim()) queueCachedSearch();
+    }
+  } finally {
+    delete optimistic[field];
+    if (!Object.keys(optimistic).length) pendingFlags.delete(message.id);
+    if (state.account.id === message.account) render();
+  }
 }
 
 function draftValues() {
@@ -762,6 +810,31 @@ for (const [key, { control }] of Object.entries(preferences)) {
 themeQuery.addEventListener('change', () => updateTheme($('theme').value));
 narrowNav.addEventListener('change', () => toggleNav(false));
 
+const swipePreferences = {};
+for (const [direction, fallback] of [['left', 'trash'], ['right', 'archive']]) {
+  const setting = $('swipe-' + direction);
+  const key = 'mailo.swipe.' + direction;
+  const stored = localStorage.getItem(key);
+  setting.replaceChildren(...swipeChoices.map(([value, label]) => new Option(label, value)));
+  setting.value = swipeChoices.some(([value]) => value === stored) ? stored : fallback;
+  swipePreferences[direction] = setting.value;
+  setting.addEventListener('change', () => {
+    swipePreferences[direction] = setting.value;
+    localStorage.setItem(key, setting.value);
+  });
+}
+initMessageSwipe($('message-rows'), {
+  actionFor(id, direction) {
+    if (state.selecting || pendingMoves.has(id)) return;
+    const message = (cachedSearch?.messages ?? state.messages).find(item => item.id === id);
+    return swipeActionFor(message, swipePreferences[direction]);
+  },
+  execute(id, action) {
+    const message = visibleMessages().find(item => item.id === id);
+    void changeMessage(message, action).catch(error => showToast(errorMessage(error)));
+  },
+});
+
 const launcher = createLauncher({
   commands: launcherCommands,
   execute: async ({ action, value }) => {
@@ -887,6 +960,7 @@ document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
   const { action, value } = button.dataset;
+  if (action === 'select-avatar') return selectMessage(value);
   if (action === 'open' && (state.selecting || event.shiftKey || event.ctrlKey || event.metaKey)) {
     selectMessage(value, event.shiftKey);
     return;
@@ -926,7 +1000,6 @@ async function handleAction(action, value, message) {
     case 'extension-command': return plugins.open(...value.split(':'));
     case 'select-message': return selectMessage(message?.id, false, true);
     case 'toggle-selection':
-      if (state.moving) return;
       if (state.selecting) clearSelection();
       else state.selecting = true;
       renderList(state, visibleMessages());
@@ -995,10 +1068,10 @@ async function handleAction(action, value, message) {
     case 'read': case 'unread': case 'star': case 'archive': case 'inbox': case 'trash': return changeMessage(message, action);
     case 'discard':
       if (!message || !await confirmAction('Discard this draft?', 'This will permanently remove the draft from this device.', 'Discard draft')) return;
-      await call('discard_draft', { id: message.id });
-      await reload();
-      showToast('Draft discarded.');
-      return;
+      return removeFromList([message], async () => {
+        await call('discard_draft', { id: message.id });
+        return { moved: [message.id] };
+      }, () => 'Draft discarded.');
     case 'compose': case 'reply': case 'reply-all': case 'forward': case 'edit': return openComposer(action, message);
     case 'save-close': return finishCompose(false);
     case 'remove-file': currentDraft.files.splice(Number(value), 1); showFiles(); return;
@@ -1034,7 +1107,7 @@ async function handleAction(action, value, message) {
 
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || $('message-menu').matches(':popover-open') || launcherShortcut(event) || document.querySelector('dialog[open]')) return;
-  if (state.selecting && event.key === 'Escape' && !state.moving) {
+  if (state.selecting && event.key === 'Escape') {
     event.preventDefault();
     clearSelection();
     renderList(state, visibleMessages());

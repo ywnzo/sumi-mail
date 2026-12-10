@@ -10,12 +10,35 @@ export function cleanMailLabel(value) {
 }
 
 const conditionalEmailMarkup = /<!--\s*\[if\b[^\]\r\n]{1,60}\]\s*>\s*(?:<!-->|-->)?|(?:<!--\s*)?<!\s*\[endif\]\s*-->/i;
+const newsletterImport = /@import\s+(?:url\([^;\r\n]*\)|"[^"\r\n]*"|'[^'\r\n]*');/i;
+const newsletterRule = /^\s*(?:@media\b[^{}]*|[\w.#,: >+~*\[\]="'-]+)\{(?:[^{}]|\{[^{}]*\})*\}/;
+
+function stripNewsletterStyle(value) {
+  const start = value.slice(0, 6000);
+  const imported = newsletterImport.exec(start);
+  if (!imported) return value;
+  const intro = start.slice(0, imported.index);
+  if (intro.includes('`')) return value;
+  const stylesStart = imported.index + imported[0].length;
+  let end = stylesStart;
+  const tail = start.slice(stylesStart);
+  if (!/\b(?:border-collapse|mso-table-lspace|responsive-column)\b/i.test(tail)) return value;
+  for (let rule; (rule = newsletterRule.exec(start.slice(end)));) end += rule[0].length;
+  return end > stylesStart ? intro + value.slice(end) : value;
+}
 
 export function needsPlainProjection(value = '') {
   if (!value.trim() || conditionalEmailMarkup.test(value)) return true;
+  if (stripNewsletterStyle(value) !== value) return true;
   // Flattened HTML alternatives sometimes put all the extracted links on one line.
   const bareReference = /\[(?:https?:\/\/|www\.)[^\]\s<>]+\](?!\()/gi;
-  return value.split(/\r\n?|\n/).some(line => (line.match(bareReference)?.length ?? 0) >= 4);
+  let longReferences = 0;
+  for (const line of value.split(/\r\n?|\n/)) {
+    const references = line.match(bareReference) ?? [];
+    if (references.length >= 4) return true;
+    if (references.some(reference => reference.length > 68) && ++longReferences >= 4) return true;
+  }
+  return false;
 }
 
 function webAddress(text) {
@@ -87,7 +110,12 @@ export function mailBlocks(value) {
     body = [];
     list = undefined;
   };
-  const lines = value.replace(new RegExp(conditionalEmailMarkup.source, 'gi'), '')
+  const cleaned = stripNewsletterStyle(value).replace(new RegExp(conditionalEmailMarkup.source, 'gi'), '');
+  const readable = needsPlainProjection(value) ? cleaned
+    .replace(/^\s*\[\.\][ \t]*$/gm, '')
+    .replace(/^([ \t]*)\[([^\[\]\r\n]+)\][ \t]*\r?\n[ \t]*\[(https?:\/\/[^\]\s<>]+)\][ \t]*$/gm, '$1[$2]($3)')
+    : cleaned;
+  const lines = readable
     .replace(/\r\n?/g, '\n').split('\n');
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
@@ -213,7 +241,7 @@ export function visibleEmailText(source, document) {
   const fragment = document.createDocumentFragment();
   function append(node, destination, inDataTable = false) {
     if (node.nodeType === 3) {
-      destination.append(document.createTextNode(node.textContent));
+      destination.append(document.createTextNode(stripNewsletterStyle(node.textContent)));
       return;
     }
     if (node.nodeType !== 1 || node.hidden) return;

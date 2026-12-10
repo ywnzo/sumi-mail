@@ -58,3 +58,18 @@ test('reader can recover a flattened receipt without overriding well-structured 
   assert.equal(needsPlainProjection('[View receipt](https://orders.example.com/receipt) '.repeat(5)), false);
   assert.equal(needsPlainProjection('  '), true);
 });
+
+test('newsletter style leaks and scattered tracking references use the readable projection', () => {
+  const styled = 'Aukro news. @import url("https://fonts.example.com/css"); table { border-collapse: collapse; } @media only screen and (max-width: 550px) { td { width: 100%; } }\nElectronics on sale';
+  assert.equal(needsPlainProjection(styled), true);
+  assert.equal(mailBlocks(styled).map(block => block.text).join(' '),
+    'Aukro news. \nElectronics on sale');
+  assert.equal(needsPlainProjection('In CSS, write table { border-collapse: collapse; } like this.'), false);
+  const tracker = '[https://click.example.com/f/a/' + 'a'.repeat(70) + ']';
+  assert.equal(needsPlainProjection(Array.from({ length: 5 }, (_, i) => 'Offer ' + i + '\n' + tracker).join('\n\n')), true);
+  assert.equal(needsPlainProjection('Two references\n' + tracker + '\n' + tracker), false);
+  const newsletter = ['[Monthly offers]\n' + tracker, '[.]', tracker, tracker, tracker].join('\n\n');
+  const text = mailBlocks(newsletter).map(block => block.text).join('\n');
+  assert.match(text, /^\[Monthly offers\]\(https:\/\//);
+  assert.doesNotMatch(text, /\[\.\]/);
+});
