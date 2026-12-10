@@ -1,6 +1,6 @@
 import { call, native } from './api.js';
 import { hideOrphanedEmailMetadata, prepareEmailStyle, takeInlineStyles } from './email-style.js';
-import { hasConditionalEmailMarkup, visibleEmailText } from './mail-text.js';
+import { needsPlainProjection, visibleEmailText } from './mail-text.js';
 import { $ } from './render.js';
 
 const frameStyle = new URL('./mail-frame.css', import.meta.url).href;
@@ -264,7 +264,7 @@ export function createFormattedReader({ shortcut, onError }) {
     resize?.disconnect();
     resize = undefined;
     frame = undefined;
-    recoverPlain = hasConditionalEmailMarkup(message?.body);
+    recoverPlain = needsPlainProjection(message?.body ?? '');
     if (!message) return;
     const toolbar = $('letter-format');
     const trigger = $('letter-format-trigger');

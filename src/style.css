@@ -848,4 +848,14 @@ label:has(input:is([type="checkbox"], [type="radio"]):focus-visible) {
 
 .letter-rich.letter-probe { height: 0; margin: 0; overflow: hidden; opacity: 0; pointer-events: none; }
 .letter-plain-projected :is(p, blockquote, li) { white-space: normal; }
-.letter-plain-projected a[role="link"] { cursor: pointer; text-decoration: underline; }
+.letter-plain-projected a[role="link"] {
+  cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
+}
+.letter-plain-projected :is(h1, h2) { margin: .85em 0 .35em; color: var(--ink); font-size: 1.35em; line-height: 1.35; }
+.letter-plain-projected :is(h1, h2):first-child { margin-top: 0; }
+.letter-plain-projected .letter-text-row + .letter-text-row { margin-block-start: .45em; }
+.letter-plain-projected .letter-text-table { max-width: 100%; overflow-x: auto; margin-block: .85em; }
+.letter-text-table table { width: 100%; border-collapse: collapse; }
+.letter-text-table caption { color: var(--ink); text-align: start; font-weight: 600; }
+.letter-text-table :is(th, td) { padding: .3em .65em; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
+.letter-text-table th { color: var(--ink); }

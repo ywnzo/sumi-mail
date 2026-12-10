@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { cleanMailLabel, hasConditionalEmailMarkup, mailBlocks, mailInline } from '../src/mail-text.js';
+import { cleanMailLabel, needsPlainProjection, mailBlocks, mailInline } from '../src/mail-text.js';
 
 test('mail labels preserve words from mixed languages and remove emoji sequences and controls', () => {
   assert.equal(cleanMailLabel('🔥 👨‍👩‍👦 𝑯𝒆𝒍𝒍𝒐 \u202e Česko・東京 ✦ 🇨🇿 1️⃣'), 'Hello Česko・東京');
@@ -44,7 +44,17 @@ test('plain mail shortens exposed long URLs without changing their destinations'
 
 test('plain mail omits visible Outlook conditional-comment tokens', () => {
   const source = "Visible sentence.\n<!--[if !mso]><!-->\n<!--[if false]><!-->\nThe actual message.\n<!--<![endif]-->";
-  assert.equal(hasConditionalEmailMarkup(source), true);
+  assert.equal(needsPlainProjection(source), true);
   assert.equal(mailBlocks(source).map(block => block.text).join(' '), 'Visible sentence. The actual message.');
-  assert.equal(hasConditionalEmailMarkup('A normal HTML example: <div>Sample</div>'), false);
+  assert.equal(needsPlainProjection('A normal HTML example: <div>Sample</div>'), false);
+});
+
+test('reader can recover a flattened receipt without overriding well-structured plain text', () => {
+  const link = '[https://orders.example.com/r/' + 'a'.repeat(90) + ']';
+  const items = ['Bread', 'Milk', 'Green tea'].map(name => `${name} ${link} 1 × 30 Kč ${link}`);
+  assert.equal(needsPlainProjection(items.join(' ')), true);
+  assert.equal(needsPlainProjection(items.join('\n')), false);
+  assert.equal(needsPlainProjection(`Please see ${link} to download your receipt.`), false);
+  assert.equal(needsPlainProjection('[View receipt](https://orders.example.com/receipt) '.repeat(5)), false);
+  assert.equal(needsPlainProjection('  '), true);
 });

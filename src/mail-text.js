@@ -11,8 +11,11 @@ export function cleanMailLabel(value) {
 
 const conditionalEmailMarkup = /<!--\s*\[if\b[^\]\r\n]{1,60}\]\s*>\s*(?:<!-->|-->)?|(?:<!--\s*)?<!\s*\[endif\]\s*-->/i;
 
-export function hasConditionalEmailMarkup(value) {
-  return conditionalEmailMarkup.test(value ?? '');
+export function needsPlainProjection(value = '') {
+  if (!value.trim() || conditionalEmailMarkup.test(value)) return true;
+  // Flattened HTML alternatives sometimes put all the extracted links on one line.
+  const bareReference = /\[(?:https?:\/\/|www\.)[^\]\s<>]+\](?!\()/gi;
+  return value.split(/\r\n?|\n/).some(line => (line.match(bareReference)?.length ?? 0) >= 4);
 }
 
 function webAddress(text) {
@@ -173,11 +176,12 @@ const readableTags = new Set([
   'h5', 'h6', 'hr', 'i', 'li', 'ol', 'p', 'pre', 's', 'strong', 'sub', 'sup', 'u', 'ul',
 ]);
 const layoutBlocks = new Set(['center', 'table', 'tr', 'dd', 'dt']);
+const tableTags = new Set(['caption', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td']);
 
 export function visibleEmailText(source, document) {
   const view = source.ownerDocument.defaultView;
   const fragment = document.createDocumentFragment();
-  function append(node, destination) {
+  function append(node, destination, inDataTable = false) {
     if (node.nodeType === 3) {
       destination.append(document.createTextNode(node.textContent));
       return;
@@ -190,9 +194,21 @@ export function visibleEmailText(source, document) {
       if (node.alt) destination.append(document.createTextNode(node.alt));
       return;
     }
-    const readableTag = layoutBlocks.has(tag) ? 'div' : readableTags.has(tag) ? tag : null;
+    if (tag === 'table') {
+      inDataTable = !['presentation', 'none'].includes(node.getAttribute('role'))
+        && Boolean(node.querySelector(':scope > caption, :scope > :is(thead, tbody, tfoot) > tr > th'));
+    }
+    const dataTableTag = inDataTable && (tag === 'table' || tableTags.has(tag));
+    const readableTag = dataTableTag || readableTags.has(tag)
+      ? tag : layoutBlocks.has(tag) ? 'div' : null;
     const element = readableTag ? document.createElement(readableTag) : destination;
-    for (const child of node.childNodes) append(child, element);
+    if (tag === 'tr' && !inDataTable) element.className = 'letter-text-row';
+    if (inDataTable && (tag === 'td' || tag === 'th')) {
+      if (node.colSpan > 1) element.colSpan = Math.min(node.colSpan, 20);
+      if (node.rowSpan > 1) element.rowSpan = Math.min(node.rowSpan, 50);
+      if (tag === 'th') element.scope = node.scope;
+    }
+    for (const child of node.childNodes) append(child, element, inDataTable);
     if (readableTag === 'a' && node.getAttribute('role') === 'link') {
       const href = webAddress(node.title);
       if (href) {
@@ -201,8 +217,15 @@ export function visibleEmailText(source, document) {
         if (label !== element.textContent) element.textContent = label;
       }
     }
-    if (readableTag) destination.append(element);
-    if (tag === 'td' || tag === 'th') destination.append(document.createTextNode(' '));
+    if (readableTag === 'table') {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'letter-text-table';
+      wrapper.append(element);
+      destination.append(wrapper);
+    } else if (readableTag) destination.append(element);
+    if (!inDataTable && (tag === 'td' || tag === 'th')) {
+      destination.append(document.createTextNode(' '));
+    }
   }
   for (const child of source.childNodes) append(child, fragment);
   return fragment;
