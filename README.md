@@ -2,6 +2,8 @@
 
 Sumi is a mail client for Linux and Android built with Rust, Tauri 2, and SQLite. Its interface uses warm paper colors, understated vermilion controls, and serif headings inspired by Japanese editorial design.
 
+Sumi is open source under the [Apache License 2.0](LICENSE). Third-party components retain their own licenses. See the [F-Droid packaging notes](docs/fdroid.md) for the Android catalog submission.
+
 ## Open Sumi
 
 Run `./outputs/Sumi` on the Linux machine where it was built. The executable uses the system WebKitGTK 4.1 and GTK 3 libraries. To build from source, install the [Tauri Linux prerequisites](https://v2.tauri.app/start/prerequisites/) and run these commands from the project root.

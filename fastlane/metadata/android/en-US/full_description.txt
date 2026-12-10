@@ -1,0 +1,9 @@
+Sumi is a mail client for Android with a focused inbox, configurable swipe actions, and a rich-text composer. Connect an IMAP and SMTP account or explore the sample inbox first.
+
+• Read formatted HTML, a simplified plain-text view, or the original stored text. Remote images require your permission or a saved sender preference.
+• Search email already downloaded to your phone, manage contacts, and save attachments to Downloads.
+• Swipe to archive or move mail to Trash, or tap sender avatars to select messages in bulk.
+• Connect an HTTPS CalDAV calendar to view events and manage tasks in Agenda.
+• Protect account credentials with Android Keystore and opt in to new-mail notifications.
+
+The optional mail assistant requires your own OpenAI API key. Mail stays outside the assistant until you explicitly authorize access. Sumi can be used without the assistant.

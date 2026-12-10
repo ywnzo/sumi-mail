@@ -1,0 +1,1 @@
+Configure separate left and right mail gestures, and tap avatars to select messages. Mail moves update the list immediately and restore failed rows. Plain-text newsletters are easier to read, and the launcher icon has more padding.

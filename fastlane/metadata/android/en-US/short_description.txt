@@ -1,0 +1,1 @@
+An IMAP mail client with offline search and a CalDAV agenda.
