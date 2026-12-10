@@ -1,4 +1,7 @@
-use crate::store::{self, MoveDestination, Result};
+use crate::{
+    credentials,
+    store::{self, MoveDestination, Result},
+};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -29,13 +32,13 @@ pub struct ConnectionInfo {
 }
 
 impl Provider {
-    fn credential(self) -> Result<keyring::Entry> {
+    fn credential(self) -> Result<credentials::Entry> {
         let name = match self {
             Self::Openai => "openai-api",
             Self::Codex => return Err("Codex uses its CLI sign-in.".into()),
             Self::Claude => "claude-cli",
         };
-        keyring::Entry::new("app.mailo.desktop.assistant", name)
+        credentials::Entry::new("app.mailo.desktop.assistant", name)
             .map_err(|_| "Sumi couldn’t open your assistant credentials.".into())
     }
 
@@ -45,7 +48,7 @@ impl Provider {
         }
         match self.credential()?.get_password() {
             Ok(value) => Ok(Some(value)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(credentials::Error::NoEntry) => Ok(None),
             Err(_) => Err("Unlock your system keychain to use the assistant.".into()),
         }
     }

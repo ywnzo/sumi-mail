@@ -1,6 +1,6 @@
 # Sumi
 
-Sumi is a Linux-first desktop mail client built with Rust, Tauri 2, and SQLite. Its three-pane layout uses warm paper colors, understated vermilion controls, and serif headings inspired by Japanese editorial design.
+Sumi is a mail client for Linux and Android built with Rust, Tauri 2, and SQLite. Its interface uses warm paper colors, understated vermilion controls, and serif headings inspired by Japanese editorial design.
 
 ## Open Sumi
 
@@ -13,6 +13,21 @@ cargo build --release --locked --manifest-path src-tauri/Cargo.toml
 ```
 
 All interface assets are bundled into the native executable. Starting the app requires no web server.
+
+## Android
+
+The Android app supports Android 10 and newer. Open the mailbox drawer, Agenda, command launcher, or composer from the top bar. The Android back gesture returns to the inbox from a message and saves an open composer as a draft. Android Keystore protects credentials, and downloads appear in the system Downloads folder.
+
+The OpenAI API and HTTPS CalDAV connections work through the shared Rust backend. Codex and Claude CLI providers and Google's desktop Calendar sign-in are desktop features. Mail notifications require Android's notification permission. Mail checks run while Android keeps Sumi's process alive.
+
+To build an ARM64 APK, install the [Tauri Android prerequisites](https://v2.tauri.app/start/prerequisites/), including JDK 17, Android SDK Platform 36, and NDK r28 or newer. Point `ANDROID_HOME` and `NDK_HOME` at the SDK and NDK, then run:
+
+```sh
+rustup target add aarch64-linux-android
+npx --yes @tauri-apps/cli@2.13.0 android build --apk --target aarch64
+```
+
+Sign the release APK with your [Android signing key](https://v2.tauri.app/distribute/sign/android/) before installing it.
 
 ## Connect a mailbox
 

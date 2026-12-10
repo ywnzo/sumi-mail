@@ -2,26 +2,28 @@
 name = "mailo"
 version = "0.1.0"
 edition = "2021"
-description = "A quiet desktop mail client"
+description = "A quiet mail client"
 license = "UNLICENSED"
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
 base64 = "0.22"
-imap = "2.4.1"
-native-tls = "0.2"
+imap = { version = "2.4.1", default-features = false }
 mail-parser = "0.11.3"
 ammonia = "4.1"
 dom_query = "0.30"
@@ -31,13 +33,25 @@ resvg = { version = "0.46", default-features = false }
 roxmltree = "0.21"
 sha2 = "0.10"
 percent-encoding = "2"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking"] }
 tauri-plugin-opener = "2"
 tempfile = "3.27"
-lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "pool", "native-tls"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "pool"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-window-state = "2.5"
+native-tls = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+lettre = { version = "0.11", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2"
+keyring-core = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+lettre = { version = "0.11", default-features = false, features = ["rustls-tls"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri = { version = "2", features = ["linux-ksni"] }

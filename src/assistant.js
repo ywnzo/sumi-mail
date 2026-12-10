@@ -124,7 +124,7 @@ export function initAssistantSettings() {
       const current = await call('get_assistant_settings');
       if (revision !== request) return;
       saved = current;
-      provider.value = current?.provider || 'codex';
+      provider.value = current?.provider || provider.options[0].value;
       secret.value = '';
       status.textContent = current ? `${providers[current.provider]} active.` : '';
       showProvider(current?.model || '');

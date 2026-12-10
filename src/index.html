@@ -23,6 +23,10 @@
       <button type="button" class="window-button" data-window-action="toggleMaximize" data-icon="windowMaximize" aria-label="Maximize window" title="Maximize window" disabled></button>
       <button type="button" class="window-button window-close" data-window-action="close" data-icon="close" aria-label="Close window" title="Close window" disabled></button>
     </div>
+    <div class="android-actions">
+      <button type="button" class="icon-button" data-action="launcher" data-icon="command" aria-label="Open commands"></button>
+      <button type="button" class="icon-button" data-action="compose" data-icon="compose" aria-label="New message"></button>
+    </div>
   </header>
   <div class="workspace" id="workspace" data-sidebar="collapsed">
     <aside class="sidebar" id="sidebar" aria-label="Mailboxes">
@@ -357,7 +361,7 @@
           </section>
           <section class="settings-page" id="settings-notifications" role="tabpanel" aria-labelledby="settings-tab-notifications" tabindex="0" hidden>
             <h2>Notifications</h2>
-            <p class="settings-note" id="notification-unavailable">Desktop notifications are available in the Linux app.</p>
+            <p class="settings-note" id="notification-unavailable">System notifications are available in the Linux and Android apps.</p>
             <div id="notification-settings" hidden>
               <div class="appearance">
                 <label><input id="mail-notifications" type="checkbox"> Notify me about new mail</label>

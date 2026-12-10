@@ -1,0 +1,11 @@
+{
+  "identifier": "android",
+  "description": "Android back navigation and mail refresh events",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": [
+    "core:app:allow-register-listener",
+    "core:app:allow-remove-listener",
+    "core:event:allow-listen"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "identifier": "app.sumi.mail",
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "Sumi",
+      "backgroundColor": "#141311"
+    }]
+  },
+  "bundle": {
+    "android": { "minSdkVersion": 29 }
+  }
+}

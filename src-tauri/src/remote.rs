@@ -1,4 +1,7 @@
-use crate::store::{self, Account, Attachment, Draft, Message, Remote, Result};
+use crate::{
+    credentials,
+    store::{self, Account, Attachment, Draft, Message, Remote, Result},
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::Utc;
 use imap::types::{Fetch, Flag, NameAttribute};
@@ -6,13 +9,16 @@ use lettre::message::{header::ContentType, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::SmtpTransport;
 use mail_parser::{MessageParser, MimeHeaders};
-use native_tls::{TlsConnector, TlsStream};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
-type Session = imap::Session<TlsStream<TcpStream>>;
+#[cfg(not(target_os = "android"))]
+type ImapStream = native_tls::TlsStream<TcpStream>;
+#[cfg(target_os = "android")]
+type ImapStream = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
+type Session = imap::Session<ImapStream>;
 const WINDOW: u32 = 50;
 const MAX_MESSAGE: u32 = 16 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(12);
@@ -25,8 +31,8 @@ pub fn unlock(account: &str) -> Result<String> {
         .map_err(|_| "Unlock your system keychain to access this mailbox.".into())
 }
 
-pub fn key(account: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new("app.mailo.desktop", account)
+pub fn key(account: &str) -> Result<credentials::Entry> {
+    credentials::Entry::new("app.mailo.desktop", account)
         .map_err(|_| "Sumi couldn’t open your system keychain.".into())
 }
 
@@ -83,6 +89,37 @@ pub fn validate(account: &mut Account, password: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
+fn secure_imap(host: &str, tcp: TcpStream) -> Result<ImapStream> {
+    let tls = native_tls::TlsConnector::new()
+        .map_err(|_| "Couldn’t initialize secure mail transport.")?;
+    tls.connect(host, tcp)
+        .map_err(|_| "Couldn’t establish a trusted TLS connection to IMAP.".into())
+}
+
+#[cfg(target_os = "android")]
+fn secure_imap(host: &str, mut tcp: TcpStream) -> Result<ImapStream> {
+    use std::sync::{Arc, OnceLock};
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    let config = CONFIG.get_or_init(|| {
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        Arc::new(
+            rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        )
+    });
+    let host = rustls::pki_types::ServerName::try_from(host.to_owned())
+        .map_err(|_| "Invalid IMAP hostname.")?;
+    let mut tls = rustls::ClientConnection::new(config.clone(), host)
+        .map_err(|_| "Couldn’t initialize secure mail transport.")?;
+    tls.complete_io(&mut tcp)
+        .map_err(|_| "Couldn’t establish a trusted TLS connection to IMAP.")?;
+    Ok(rustls::StreamOwned::new(tls, tcp))
+}
+
 pub fn login(account: &Account, password: &str) -> Result<Session> {
     let addresses = (account.imap_host.as_str(), account.imap_port)
         .to_socket_addrs()
@@ -95,10 +132,7 @@ pub fn login(account: &Account, password: &str) -> Result<Session> {
         .map_err(|_| IMAP_ERROR)?;
     tcp.set_write_timeout(Some(TIMEOUT))
         .map_err(|_| IMAP_ERROR)?;
-    let tls = TlsConnector::new().map_err(|_| "Couldn’t initialize secure mail transport.")?;
-    let stream = tls
-        .connect(&account.imap_host, tcp)
-        .map_err(|_| "Couldn’t establish a trusted TLS connection to IMAP.")?;
+    let stream = secure_imap(&account.imap_host, tcp)?;
     let mut client = imap::Client::new(stream);
     client.read_greeting().map_err(|_| IMAP_ERROR)?;
     client.login(&account.username, password).map_err(|_| {

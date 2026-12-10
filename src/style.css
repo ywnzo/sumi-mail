@@ -863,3 +863,27 @@ label:has(input:is([type="checkbox"], [type="radio"]):focus-visible) {
 .letter-text-table caption { color: var(--ink); text-align: start; font-weight: 600; }
 .letter-text-table :is(th, td) { padding: .3em .65em; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
 .letter-text-table th { color: var(--ink); }
+
+.android-actions { display: none; }
+:root[data-platform="android"] body { grid-template-rows: 49px minmax(0, 1fr); }
+:root[data-platform="android"] .window-controls { display: none; }
+:root[data-platform="android"] .android-actions { display: flex; justify-self: end; padding-inline: 5px; }
+:root[data-platform="android"] .window-chrome .icon-button { width: 44px; height: 44px; }
+:root[data-platform="android"] .window-caption { font-size: 13px; }
+:root[data-platform="android"] .list-tools .icon-button { width: 42px; height: 44px; }
+:root[data-platform="android"] .letter-more { width: 40px; height: 44px; }
+:root[data-platform="android"] .nav-button { min-height: 44px; }
+:root[data-platform="android"] .letter-format button { min-height: 44px; }
+:root[data-platform="android"] .search { height: 44px; }
+:root[data-platform="android"] .reader-toolbar { flex-wrap: wrap; }
+:root[data-platform="android"] .reader-toolbar .tool-group { flex-wrap: wrap; }
+:root[data-platform="android"] .reader-toolbar .icon-button { width: 36px; height: 44px; }
+:root[data-platform="android"] :is(.field-line, .search) input { font-size: 16px; }
+
+@media (max-width: 560px) {
+  :root[data-platform="android"] #composer {
+    width: 100%; max-width: 100%; max-height: 100dvh; margin: auto 0 0;
+    border-radius: 12px 12px 0 0;
+  }
+  :root[data-platform="android"] .list-header { padding-inline: 16px; }
+}

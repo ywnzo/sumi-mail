@@ -21,7 +21,7 @@ fn enabled(db: &Connection) -> Result<bool> {
         |row| row.get::<_, String>(0),
     )
     .optional()
-    .map(|value| value.as_deref() != Some("0"))
+    .map(|value| value.map_or(cfg!(target_os = "linux"), |value| value != "0"))
     .map_err(db_error)
 }
 
@@ -56,7 +56,10 @@ pub fn count_arrivals(
 }
 
 pub fn new_mail(db: &Connection, count: usize) {
-    if cfg!(target_os = "linux") && count > 0 && enabled(db).unwrap_or(false) {
+    if cfg!(any(target_os = "linux", target_os = "android"))
+        && count > 0
+        && enabled(db).unwrap_or(false)
+    {
         let detail = if count == 1 {
             "1 new message".to_owned()
         } else {
@@ -103,14 +106,19 @@ fn send(summary: &str, body: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "android")]
+fn send(summary: &str, body: &str) -> Result<()> {
+    crate::android::notify(summary, body)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn send(_: &str, _: &str) -> Result<()> {
-    Err("System notifications are available on Linux.".into())
+    Err("System notifications are available on Linux and Android.".into())
 }
 
 #[tauri::command]
 pub(super) async fn notification_settings(state: State<'_, Mailbox>) -> Result<Option<bool>> {
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", target_os = "android")) {
         state.dispatch(false, |db| enabled(db).map(Some)).await
     } else {
         Ok(None)
@@ -121,6 +129,10 @@ pub(super) async fn notification_settings(state: State<'_, Mailbox>) -> Result<O
 pub(super) async fn set_mail_notifications(state: State<'_, Mailbox>, active: bool) -> Result<()> {
     state
         .dispatch(false, move |db| {
+            #[cfg(target_os = "android")]
+            if active {
+                crate::android::request_notifications()?;
+            }
             db.execute(
                 "INSERT INTO metadata VALUES ('new_mail_notifications', ?1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -135,7 +147,7 @@ pub(super) async fn set_mail_notifications(state: State<'_, Mailbox>, active: bo
 #[tauri::command]
 pub(super) async fn test_system_notification() -> Result<()> {
     tauri::async_runtime::spawn_blocking(|| {
-        send("Sumi notifications", "Desktop notifications are working.")
+        send("Sumi notifications", "System notifications are working.")
     })
     .await
     .map_err(|_| "The notification worker is unavailable.")?

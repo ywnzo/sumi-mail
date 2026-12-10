@@ -1,5 +1,6 @@
 const invoke = window.__TAURI__?.core?.invoke;
 export const native = Boolean(invoke);
+export const android = /\bAndroid\b/i.test(navigator.userAgent);
 const demoKey = 'mailo.preview.messages.v1';
 const draftKey = 'mailo.preview.drafts.v1';
 const contactsKey = 'mailo.preview.contacts.v1';

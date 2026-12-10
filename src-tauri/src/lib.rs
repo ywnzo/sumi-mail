@@ -1,7 +1,10 @@
+#[cfg(target_os = "android")]
+mod android;
 mod assistant;
 mod avatar;
 mod caldav;
 mod contacts;
+mod credentials;
 mod mail_html;
 mod mail_image;
 mod notifications;
@@ -324,6 +327,7 @@ async fn connect_calendar(
 }
 
 #[tauri::command]
+#[cfg(desktop)]
 async fn connect_google_calendar(
     state: State<'_, Mailbox>,
     account: String,
@@ -336,6 +340,12 @@ async fn connect_google_calendar(
             caldav::connect_google(db, &account, client_id, client_secret)
         })
         .await
+}
+
+#[tauri::command]
+#[cfg(target_os = "android")]
+fn connect_google_calendar() -> Result<()> {
+    Err("Google Calendar sign-in is currently available on desktop. Use an HTTPS CalDAV server on Android.".into())
 }
 
 #[tauri::command]
@@ -583,9 +593,11 @@ async fn load_email_image(state: State<'_, Mailbox>, id: String, index: usize) -
 }
 
 #[tauri::command]
-fn open_email_link(url: String) -> Result<()> {
+async fn open_email_link(app: tauri::AppHandle, url: String) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
     let url = mail_html::web_url(&url).ok_or("This message link isn’t a valid web address.")?;
-    tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
         .map_err(|_| "Couldn’t open the link in your browser.".into())
 }
 
@@ -639,7 +651,7 @@ async fn remove_account(state: State<'_, Mailbox>, account: String) -> Result<()
             store::get_account(db, &account)?;
             caldav::remove(db, &account)?;
             match remote::key(&account)?.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Ok(()) | Err(credentials::Error::NoEntry) => {}
                 Err(_) => {
                     return Err("Couldn’t remove the password from your system keychain.".into())
                 }
@@ -975,6 +987,7 @@ fn safe_name(name: &str) -> String {
     }
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 fn save_download(directory: &Path, name: &str, bytes: &[u8]) -> Result<String> {
     std::fs::create_dir_all(directory).map_err(|_| "Couldn’t open the Downloads folder.")?;
     let name = safe_name(name);
@@ -1047,16 +1060,33 @@ async fn download_attachment(
     id: String,
     index: usize,
 ) -> Result<String> {
-    let download = app
-        .path()
-        .download_dir()
-        .map_err(|_| "Couldn’t locate your Downloads folder.")?;
-    state
-        .dispatch(false, move |db| {
-            let (name, contents) = attachment_contents(db, &id, index)?;
-            save_download(&download, &name, &contents)
-        })
-        .await
+    #[cfg(target_os = "android")]
+    {
+        let cache = opened_attachment_cache(&app)?;
+        return state
+            .dispatch(false, move |db| {
+                let (name, contents) = attachment_contents(db, &id, index)?;
+                let name = safe_name(&name);
+                let (folder, path) = cache_attachment(&cache, &name, &contents)?;
+                let saved = android::save_attachment(&path);
+                drop(folder);
+                saved
+            })
+            .await;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let download = app
+            .path()
+            .download_dir()
+            .map_err(|_| "Couldn’t locate your Downloads folder.")?;
+        state
+            .dispatch(false, move |db| {
+                let (name, contents) = attachment_contents(db, &id, index)?;
+                save_download(&download, &name, &contents)
+            })
+            .await
+    }
 }
 
 fn opened_attachment_name(name: &str, contents: &[u8]) -> Result<String> {
@@ -1146,26 +1176,15 @@ async fn open_attachment(
     id: String,
     index: usize,
 ) -> Result<()> {
-    let cache = app
-        .path()
-        .app_cache_dir()
-        .map_err(|_| "Couldn’t locate the attachment cache.")?
-        .join("opened-attachments");
+    let cache = opened_attachment_cache(&app)?;
     state
         .dispatch(false, move |db| {
             let (name, contents) = attachment_contents(db, &id, index)?;
             let name = opened_attachment_name(&name, &contents)?;
-            prepare_directory(&cache).map_err(|_| "Couldn’t open the attachment cache.")?;
-            prune_opened_attachments(&cache);
-            let folder = tempfile::Builder::new()
-                .prefix("open-")
-                .tempdir_in(&cache)
-                .map_err(|_| "Couldn’t prepare this attachment.")?;
-            let path = folder.path().join(name);
-            let mut file = prepare_file(&path).map_err(|_| "Couldn’t prepare this attachment.")?;
-            file.write_all(&contents)
-                .map_err(|_| "Couldn’t prepare this attachment.")?;
-            drop(file);
+            let (folder, path) = cache_attachment(&cache, &name, &contents)?;
+            #[cfg(target_os = "android")]
+            android::open_attachment(&path)?;
+            #[cfg(not(target_os = "android"))]
             tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|_| {
                 "Couldn’t open this attachment. Check your default app or use Download."
             })?;
@@ -1173,6 +1192,32 @@ async fn open_attachment(
             Ok(())
         })
         .await
+}
+
+fn opened_attachment_cache(app: &tauri::AppHandle) -> Result<PathBuf> {
+    Ok(app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "Couldn’t locate the attachment cache.")?
+        .join("opened-attachments"))
+}
+
+fn cache_attachment(
+    cache: &Path,
+    name: &str,
+    contents: &[u8],
+) -> Result<(tempfile::TempDir, PathBuf)> {
+    prepare_directory(cache).map_err(|_| "Couldn’t open the attachment cache.")?;
+    prune_opened_attachments(cache);
+    let folder = tempfile::Builder::new()
+        .prefix("open-")
+        .tempdir_in(cache)
+        .map_err(|_| "Couldn’t prepare this attachment.")?;
+    let path = folder.path().join(name);
+    let mut file = prepare_file(&path).map_err(|_| "Couldn’t prepare this attachment.")?;
+    file.write_all(contents)
+        .map_err(|_| "Couldn’t prepare this attachment.")?;
+    Ok((folder, path))
 }
 
 fn prepare_directory(path: &Path) -> std::io::Result<()> {
@@ -1303,8 +1348,10 @@ fn backfill(mailbox: Mailbox) {
     });
 }
 
+#[cfg(desktop)]
 const TRAY_ID: &str = "sumi";
 
+#[cfg(desktop)]
 fn show_main(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -1319,6 +1366,7 @@ fn remember_window_size(app: &tauri::AppHandle) {
     let _ = app.save_window_state(StateFlags::SIZE | StateFlags::MAXIMIZED);
 }
 
+#[cfg(desktop)]
 fn toggle_main(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
@@ -1331,6 +1379,7 @@ fn toggle_main(app: &tauri::AppHandle) {
     }
 }
 
+#[cfg(desktop)]
 fn install_tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -1382,11 +1431,18 @@ fn quit_sumi(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     use tauri_plugin_window_state::StateFlags;
 
-    let builder = plugins::register(tauri::Builder::default());
+    let builder = plugins::register(tauri::Builder::default()).plugin(
+        tauri_plugin_opener::Builder::new()
+            .open_js_links_on_click(false)
+            .build(),
+    );
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(android::init());
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     let builder = builder.plugin(
         tauri_plugin_window_state::Builder::default()
@@ -1395,6 +1451,8 @@ pub fn run() {
     );
     builder
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            credentials::initialize()?;
             #[cfg(target_os = "linux")]
             if let Some(window) = app.get_webview_window("main") {
                 window.with_webview(|webview| {
@@ -1422,12 +1480,16 @@ pub fn run() {
             app.manage(mailbox.clone());
             inbox_monitor(mailbox.clone(), app.handle().clone());
             backfill(mailbox);
+            #[cfg(desktop)]
             if let Err(error) = install_tray(app) {
                 eprintln!("Sumi couldn’t install the system tray icon: {error}");
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(|_window, _event| {
+            #[cfg(desktop)]
+            let (window, event) = (_window, _event);
+            #[cfg(desktop)]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && window.app_handle().tray_by_id(TRAY_ID).is_some() {
                     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -1439,6 +1501,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "android")]
+            android::background_android,
             notifications::notification_settings,
             notifications::set_mail_notifications,
             notifications::test_system_notification,

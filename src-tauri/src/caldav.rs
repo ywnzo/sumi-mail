@@ -1,4 +1,7 @@
-use crate::store::{db_error, Account, Result};
+use crate::{
+    credentials,
+    store::{db_error, Account, Result},
+};
 use chrono::{NaiveDate, NaiveDateTime};
 use reqwest::{
     blocking::{Client, Response},
@@ -114,8 +117,8 @@ pub struct DavClient {
     bearer: bool,
 }
 
-fn local_key(account: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new("app.mailo.desktop.caldav", account)
+fn local_key(account: &str) -> Result<credentials::Entry> {
+    credentials::Entry::new("app.mailo.desktop.caldav", account)
         .map_err(|_| "Couldn’t open calendar credentials.".into())
 }
 
@@ -1321,7 +1324,7 @@ pub fn remove(db: &Connection, account: &str) -> Result<()> {
     if let Some(settings) = settings(db, account)? {
         if !settings.use_mail_password {
             match local_key(account)?.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Ok(()) | Err(credentials::Error::NoEntry) => {}
                 Err(_) => {
                     return Err(
                         "Couldn’t remove the calendar password from the system keychain.".into(),
@@ -1418,6 +1421,7 @@ fn google_token(
         .map_err(|_| "Google didn’t return a calendar token.".into())
 }
 
+#[cfg(desktop)]
 pub fn connect_google(
     db: &Connection,
     account: &Account,

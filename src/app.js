@@ -1,6 +1,6 @@
 import { createPlugins } from './plugins.js';
 import { cleanMailLabel } from './mail-text.js';
-import { call, native } from './api.js';
+import { android, call, native } from './api.js';
 import { createLauncher } from './launcher.js';
 import { createCalendar } from './calendar.js';
 import { createSettingsNavigation } from './settings-navigation.js';
@@ -45,7 +45,11 @@ let rangeBase;
 const narrowNav = matchMedia('(max-width: 790px)');
 
 document.querySelectorAll('[data-icon]').forEach(element => { element.innerHTML = icon(element.dataset.icon); });
-initWindowChrome(error => showToast(errorMessage(error)));
+if (android) {
+  document.documentElement.dataset.platform = 'android';
+  document.querySelectorAll('option[value="google"], #ai-provider option:not([value="openai"])')
+    .forEach(option => option.remove());
+} else initWindowChrome(error => showToast(errorMessage(error)));
 
 const loadAssistantSettings = initAssistantSettings();
 const resetComposerAssistant = initComposerAssistant({
@@ -938,6 +942,7 @@ async function handleAction(action, value, message) {
       return openMessage(value, true);
     }
     case 'search': $('search').focus(); return;
+    case 'launcher': return launcher.open();
     case 'theme': case 'density': case 'sidebar': case 'messageFormat': case 'messageWidth': return setPreference(action, value);
     case 'toggle-format': return formattedReader.toggle();
     case 'toggle-original': return formattedReader.toggleOriginal();
@@ -1060,9 +1065,31 @@ document.addEventListener('keydown', event => {
   void handleAction(action, undefined, message).catch(error => showToast(errorMessage(error)));
 });
 
+async function androidBack() {
+  const popover = document.querySelector('[popover]:popover-open');
+  if (popover) return popover.hidePopover();
+  const dialog = Array.from(document.querySelectorAll('dialog:modal')).at(-1);
+  if (dialog) {
+    if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+    return;
+  }
+  if (workspace.classList.contains('nav-open')) return handleAction('close-sidebar');
+  if (['workspace', 'panel'].includes(workspace.dataset.extension)) return handleAction('close-plugin');
+  if (workspace.classList.contains('reading') && matchMedia('(max-width: 560px)').matches) {
+    return handleAction('back');
+  }
+  if (state.selecting) return handleAction('toggle-selection');
+  return call('background_android');
+}
+
 const notificationToggle = $('mail-notifications');
 const notificationStatus = $('notification-status');
 if (native) {
+  if (android) {
+    void window.__TAURI__.core.addPluginListener('app', 'back-button', () => {
+      void androidBack().catch(error => showToast(errorMessage(error)));
+    }).catch(error => showToast(errorMessage(error)));
+  }
   void call('notification_settings').then(active => {
     if (active == null) return;
     notificationToggle.checked = active;
