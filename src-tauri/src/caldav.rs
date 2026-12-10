@@ -12,7 +12,8 @@ use std::{io::Read, time::Duration};
 
 const DAV: &str = "DAV:";
 const CAL: &str = "urn:ietf:params:xml:ns:caldav";
-const PROPS: &str = r#"<D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:displayname/><D:resourcetype/><D:current-user-principal/><D:current-user-privilege-set/><C:calendar-home-set/><C:supported-calendar-component-set/></D:prop></D:propfind>"#;
+const APPLE_ICAL: &str = "http://apple.com/ns/ical/";
+const PROPS: &str = r#"<D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:A="http://apple.com/ns/ical/"><D:prop><D:displayname/><D:resourcetype/><D:current-user-principal/><D:current-user-privilege-set/><C:calendar-home-set/><C:supported-calendar-component-set/><A:calendar-color/></D:prop></D:propfind>"#;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +30,8 @@ pub struct Calendar {
     url: String,
     name: String,
     writable: bool,
+    #[serde(skip)]
+    color: Option<String>,
     #[serde(skip)]
     events: bool,
     #[serde(skip)]
@@ -78,6 +81,7 @@ pub struct Event {
     title: String,
     description: String,
     location: String,
+    color: Option<String>,
     start: String,
     end: String,
     start_zone: String,
@@ -350,6 +354,9 @@ impl DavClient {
                 url: url.into(),
                 name,
                 writable,
+                color: prop(response, APPLE_ICAL, "calendar-color")
+                    .and_then(|node| node.text())
+                    .and_then(calendar_color),
                 events,
                 tasks,
             });
@@ -449,6 +456,7 @@ impl DavClient {
                     .events
                     .extend(events.into_iter().map(|event| AgendaEvent {
                         list: calendar.name.clone(),
+                        calendar_color: calendar.color.clone(),
                         event,
                     })),
                 Err(_) => result.skipped_events += 1,
@@ -873,10 +881,12 @@ pub struct AgendaWeek {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AgendaEvent {
     #[serde(flatten)]
     event: Event,
     list: String,
+    calendar_color: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1089,6 +1099,22 @@ fn task_due(properties: &[&str], date: &str) -> Result<String> {
     Ok(format!("DUE{params}:{value}"))
 }
 
+fn calendar_color(value: &str) -> Option<String> {
+    let value = value.trim();
+    if let Some(hex) = value.strip_prefix('#') {
+        if matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            // The marker uses the color itself, independently of any calendar opacity.
+            let rgb = if hex.len() <= 4 { &hex[..3] } else { &hex[..6] };
+            return Some(format!("#{rgb}").to_ascii_lowercase());
+        }
+    } else if (3..=24).contains(&value.len())
+        && value.bytes().all(|byte| byte.is_ascii_alphabetic())
+    {
+        return Some(value.to_ascii_lowercase());
+    }
+    None
+}
+
 fn read_event(lines: &[&str], resource: &str, etag: &str) -> Option<Event> {
     let property = |name| {
         lines
@@ -1124,6 +1150,7 @@ fn read_event(lines: &[&str], resource: &str, etag: &str) -> Option<Event> {
         title: text("SUMMARY"),
         description: text("DESCRIPTION"),
         location: text("LOCATION"),
+        color: property("COLOR").and_then(|(_, value)| calendar_color(value)),
         all_day: start.len() == 8,
         start,
         end,
@@ -1615,6 +1642,18 @@ mod task_tests {
     use super::*;
 
     #[test]
+    fn agenda_calendar_colors_accept_event_names_and_calendar_hex() {
+        let lines = unfold(
+            "BEGIN:VEVENT\nUID:colored\nDTSTART:20261209T130000Z\nCOLOR:RebeccaPurple\nEND:VEVENT",
+        );
+        let event = read_event(&vevents(&lines)[0], "", "").unwrap();
+        assert_eq!(event.color.as_deref(), Some("rebeccapurple"));
+        assert_eq!(calendar_color("#30AB54FF").as_deref(), Some("#30ab54"));
+        assert_eq!(calendar_color("#def").as_deref(), Some("#def"));
+        assert!(calendar_color("url(https://example.test/)").is_none());
+    }
+
+    #[test]
     fn editing_preserves_timed_due_dates_and_completion_preserves_alarm_fields() {
         let source = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VTODO\nUID:one\nSUMMARY:Old\nDESCRIPTION:Keep this\nDUE;TZID=Europe/Prague:20261215T161500\nBEGIN:VALARM\nDESCRIPTION:Keep alarm\nTRIGGER:-PT15M\nEND:VALARM\nEND:VTODO\nEND:VCALENDAR\n";
         let edited =
@@ -1657,13 +1696,14 @@ mod task_tests {
             String::new(),
         )
         .unwrap();
-        let xml = r#"<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+        let xml = r#"<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:A="http://apple.com/ns/ical/">
             <D:response><D:href>/dav/tasks/</D:href><D:propstat><D:prop>
             <D:displayname>Tasks</D:displayname><D:resourcetype><C:calendar/></D:resourcetype>
             <C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>
             </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
             <D:response><D:href>/dav/events/</D:href><D:propstat><D:prop>
             <D:displayname>Events</D:displayname><D:resourcetype><C:calendar/></D:resourcetype>
+            <A:calendar-color>#08A662FF</A:calendar-color>
             <C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set>
             </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
             </D:multistatus>"#;
@@ -1673,6 +1713,7 @@ mod task_tests {
         assert_eq!(lists.len(), 2);
         assert!(lists[0].tasks && !lists[0].events);
         assert!(lists[1].events && !lists[1].tasks);
+        assert_eq!(lists[1].color.as_deref(), Some("#08a662"));
     }
 
     #[test]

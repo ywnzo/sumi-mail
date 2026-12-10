@@ -28,13 +28,28 @@ test('each day combines events in progress and due tasks without including the e
     task('Undated'),
   ];
   const result = groupAgendaWeek({ events, tasks }, start);
-  assert.equal(result.days.length, 7);
-  assert.deepEqual(result.days.map(day => day.date), ['2026-12-29', '2026-12-30', '2026-12-31',
-    '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04']);
+  assert.equal(result.startDate, '2026-12-29');
+  assert.equal(result.endDate, '2027-01-04');
+  assert.deepEqual(result.days.map(day => day.date), ['2026-12-29', '2026-12-30', '2027-01-04']);
   assert.deepEqual(result.days[0].entries.map(({ item }) => item.title),
     ['Spans the first days', 'Anytime deadline', 'Morning deadline', 'Late meeting']);
   assert.deepEqual(result.days[1].entries.map(({ item }) => item.title), ['Spans the first days']);
-  assert.equal(result.days[2].entries.length, 0);
-  assert.deepEqual(result.days[6].entries.map(({ item }) => item.title), ['Midnight cutoff']);
+  assert.deepEqual(result.days[2].entries.map(({ item }) => item.title), ['Midnight cutoff']);
   assert.ok(result.days.every(({ entries }) => entries.every(({ item }) => !['Later task', 'Undated'].includes(item.title))));
+});
+
+
+test('an empty agenda retains its date range and scheduled events retain both color levels', () => {
+  const { start } = agendaWindow(new Date(2026, 11, 10));
+  const empty = groupAgendaWeek({}, start);
+  assert.deepEqual(empty.days, []);
+  assert.equal(empty.startDate, '2026-12-10');
+  assert.equal(empty.endDate, '2026-12-16');
+  const scheduled = groupAgendaWeek({
+    events: [{ title: 'Review', start: '20261213', allDay: true,
+      color: 'cornflowerblue', calendarColor: '#0f6a47' }],
+  }, start);
+  assert.equal(scheduled.days[0].date, '2026-12-13');
+  assert.equal(scheduled.days[0].entries[0].item.color, 'cornflowerblue');
+  assert.equal(scheduled.days[0].entries[0].item.calendarColor, '#0f6a47');
 });

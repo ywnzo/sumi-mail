@@ -38,14 +38,17 @@ export function groupAgendaWeek({ events = [], tasks = [] }, start) {
         ? 'Until ' + time.format(span.end)
         : !ongoing && endsToday && event.end ? startLabel + '–' + time.format(span.end) : startLabel;
       day.entries.push({
-        kind: 'event', item: { title: event.title, list: event.list, location: event.location },
+        kind: 'event', item: { title: event.title, list: event.list, location: event.location,
+          color: event.color, calendarColor: event.calendarColor },
         time: label, order: event.allDay || ongoing ? +day.day - 1 : +span.start,
       });
     }
   }
 
   return {
-    days: days.map(({ date, entries }) => ({
+    startDate: days[0].date,
+    endDate: days[dayCount - 1].date,
+    days: days.filter(({ entries }) => entries.length).map(({ date, entries }) => ({
       date,
       entries: entries.sort((a, b) => a.order - b.order).map(({ order, ...entry }) => entry),
     })),

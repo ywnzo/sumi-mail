@@ -47,6 +47,7 @@
   .agenda-day li + li { border-block-start: 1px solid var(--line); }
   .agenda-empty { margin: 3px 0 4px; font-size: 12px; }
   .agenda-event { align-items: baseline; }
+  .agenda-event[data-colored] { border-inline-start: 3px solid var(--event-color); padding-inline-start: 8px; }
   .agenda-done .task-title { color: var(--muted); text-decoration: line-through; }
   @media (max-width: 310px) { .task-editor fieldset { grid-template-columns: minmax(0, 1fr); } }
 </style>
@@ -201,6 +202,14 @@
   function eventRow(event, timeLabel) {
     const row = document.createElement('li');
     row.className = 'agenda-event';
+    const color = [event.color, event.calendarColor].find(value =>
+      typeof value === 'string' && /^(?:#[0-9a-f]{3,8}|[a-z]{3,24})$/i.test(value)
+      && !/^(?:inherit|initial|revert|unset|transparent|currentcolor)$/i.test(value)
+      && CSS.supports('color', value));
+    if (color) {
+      row.dataset.colored = '';
+      row.style.setProperty('--event-color', color);
+    }
     const fields = document.createElement('div');
     fields.className = 'task-fields';
     const title = document.createElement('span');
@@ -213,36 +222,37 @@
     return row;
   }
 
-  function showAgenda(days) {
-    firstDay = days[0]?.date ?? '';
+  function showAgenda({ startDate, endDate, days, connected }) {
+    firstDay = startDate;
     const format = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
     const dateFor = key => new Date(key + 'T12:00:00');
-    if (days.length) {
-      const first = dateFor(firstDay);
-      const last = dateFor(days[days.length - 1].date);
-      weekRange.textContent = format.formatRange
-        ? format.formatRange(first, last) : format.format(first) + ' – ' + format.format(last);
+    const first = dateFor(startDate);
+    const last = dateFor(endDate);
+    weekRange.textContent = format.formatRange
+      ? format.formatRange(first, last) : format.format(first) + ' – ' + format.format(last);
+    if (!days.length) {
+      agendaDays.replaceChildren();
+      if (connected) {
+        const empty = document.createElement('p');
+        empty.className = 'agenda-empty';
+        empty.textContent = 'Nothing scheduled in the next 7 days.';
+        agendaDays.append(empty);
+      }
+      return;
     }
-    agendaDays.replaceChildren(...days.map(({ date, entries }, index) => {
+    agendaDays.replaceChildren(...days.map(({ date, entries }) => {
       const group = document.createElement('section');
       group.className = 'agenda-day';
       const heading = document.createElement('h3');
       const day = document.createElement('time');
+      const today = date === startDate;
       day.dateTime = date;
-      day.textContent = (index === 0 ? 'Today · ' : '') + format.format(dateFor(date));
+      day.textContent = (today ? 'Today · ' : '') + format.format(dateFor(date));
       heading.append(day);
-      if (index === 0) heading.setAttribute('aria-current', 'date');
-      group.append(heading);
-      if (entries.length) {
-        const list = document.createElement('ul');
-        list.append(...entries.map(({ kind, item, time }) => kind === 'event' ? eventRow(item, time) : taskRow(item, time)));
-        group.append(list);
-      } else {
-        const empty = document.createElement('p');
-        empty.className = 'agenda-empty';
-        empty.textContent = 'Nothing scheduled';
-        group.append(empty);
-      }
+      if (today) heading.setAttribute('aria-current', 'date');
+      const list = document.createElement('ul');
+      list.append(...entries.map(({ kind, item, time }) => kind === 'event' ? eventRow(item, time) : taskRow(item, time)));
+      group.append(heading, list);
       return group;
     }));
   }
@@ -257,7 +267,7 @@
       const result = await sumi.agendaWeek();
       lastLoadDay = requestedDay;
       writableLists = result.lists.filter(list => list.writable);
-      showAgenda(result.days);
+      showAgenda(result);
       const message = !result.connected ? 'Connect a calendar to see your events and due tasks.'
         : result.skipped ? 'Some calendars or task lists could not be loaded.' : '';
       setCalDavStatus([saved, message].filter(Boolean).join(' '));

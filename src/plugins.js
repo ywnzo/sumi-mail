@@ -1,3 +1,4 @@
+import { createAgendaDockResize } from './agenda-dock-resize.js';
 import { agendaWindow, groupAgendaWeek } from './agenda-week.js';
 import { icalUTC } from './calendar-dates.js';
 import { call, native } from './api.js';
@@ -23,6 +24,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
   let accountReady = false;
   agendaDock.checked = localStorage.getItem(agendaDockKey) === '1';
   const workspace = $('workspace');
+  const resizeAgendaDock = createAgendaDockResize(workspace, view, $('agenda-divider'));
   const nav = $('extension-nav');
   const list = $('extension-list');
   const status = $('extension-status');
@@ -106,6 +108,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     back.hidden = !visible || active?.placement === 'dock';
     if (visible) workspace.dataset.extension = active.placement;
     else delete workspace.dataset.extension;
+    resizeAgendaDock(visible && active?.placement === 'dock');
     const agendaVisible = visible && active?.id === 'agenda';
     agendaButton.setAttribute('aria-expanded', String(agendaVisible));
     agendaButton.title = !agendaVisible ? 'Open Agenda'
