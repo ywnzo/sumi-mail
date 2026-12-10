@@ -1,6 +1,6 @@
 # F-Droid packaging
 
-Sumi's Android package is `app.sumi.mail`. It supports Android 10 and newer. The existing GitHub APK targets `arm64-v8a`. Its signed 0.1.1 release uses version code `1001`.
+Sumi's Android package is `app.sumi.mail`. It supports Android 10 and newer. The existing GitHub APK targets `arm64-v8a`. Its signed 0.1.2 release uses version code `1002`.
 
 The [F-Droid inclusion policy](https://f-droid.org/docs/Inclusion_Policy/) generally asks for three months of active public development and lists exceptions. Sumi's GitHub repository was created on December 9, 2026. A maintainer can assess an exception based on demonstrated users. The GitHub release includes APK downloads for users in the meantime.
 
