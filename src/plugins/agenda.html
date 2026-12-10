@@ -12,21 +12,12 @@
   p { color: var(--muted); margin: 0 0 16px; }
   form, li { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
   input, button { font: inherit; color: inherit; }
-  #task { flex: 1; min-width: 0; padding: 5px 2px; background: transparent; border: 0; }
-  #task:focus { outline: none; box-shadow: inset 0 -1px var(--muted); }
   button { background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; cursor: pointer; }
   ul { padding: 0; margin: 5px 0; }
-  li label { flex: 1; overflow-wrap: anywhere; }
-  li[data-done=true] label { color: var(--muted); text-decoration: line-through; }
-  #status { margin-top: 8px; }
-  section + section { margin-top: 22px; }
-  h2 { font-size: 15px; margin: 0; }
   header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
   .remote-task { align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
   .remote-task span { overflow-wrap: anywhere; }
   .task-details { color: var(--muted); font-size: 12px; }
-  details { margin-top: 10px; }
-  summary { cursor: pointer; }
   [hidden] { display: none !important; }
   .task-actions, .task-editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .task-actions { margin-inline-start: auto; }
@@ -52,13 +43,11 @@
   .agenda-empty { margin: 3px 0 4px; font-size: 12px; }
   .agenda-event { align-items: baseline; }
   .agenda-done .task-title { color: var(--muted); text-decoration: line-through; }
-  #local-checklist > summary, #other-tasks > summary { color: var(--muted); padding-block: 5px; }
   @media (max-width: 310px) { .task-editor fieldset { grid-template-columns: minmax(0, 1fr); } }
 </style>
 <main>
-  <h1>Agenda</h1>
   <section aria-labelledby="caldav-title">
-    <header><h2 id="caldav-title">Next 7 days</h2><div class="task-actions">
+    <header><h1 id="caldav-title">Next 7 days</h1><div class="task-actions">
       <button type="button" id="new-caldav-task" aria-controls="caldav-editor" aria-expanded="false" hidden>New task</button>
       <button type="button" id="refresh-tasks">Refresh</button>
     </div></header>
@@ -77,84 +66,15 @@
       </fieldset>
     </form>
     <div id="agenda-days"></div>
-    <details id="other-tasks" hidden><summary>Other tasks</summary><ul id="caldav-other"></ul></details>
   </section>
-  <details id="local-checklist">
-    <summary id="local-title">Local checklist</summary>
-    <form id="local-form" aria-labelledby="local-title"><input id="task" placeholder="Add a task…" aria-label="Task" maxlength="160" required disabled><button disabled>Add</button></form>
-    <ul id="tasks" aria-label="Tasks"></ul>
-    <p id="status" role="status"></p>
-  </details>
 </main>
 <script>
-  const tasks = document.getElementById('tasks');
-  const input = document.getElementById('task');
-  const add = document.querySelector('#local-form button');
-  const status = document.getElementById('status');
-  let entries = [];
-  let saving = Promise.resolve();
-  let focusTask = false;
-  function draw() {
-    tasks.replaceChildren(...entries.map((entry, index) => {
-      const row = document.createElement('li');
-      row.dataset.done = entry.done;
-      const check = document.createElement('input');
-      check.type = 'checkbox';
-      check.id = 'agenda-task-' + index;
-      check.checked = entry.done;
-      check.addEventListener('change', () => { entry.done = check.checked; row.dataset.done = entry.done; void save(); });
-      const label = document.createElement('label');
-      label.htmlFor = check.id;
-      label.textContent = entry.text;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.textContent = 'Remove';
-      remove.setAttribute('aria-label', 'Remove ' + entry.text);
-      remove.addEventListener('click', () => { entries.splice(index, 1); draw(); void save(); });
-      row.append(check, label, remove);
-      return row;
-    }));
-  }
-  function save() {
-    const snapshot = structuredClone(entries);
-    saving = saving.then(async () => {
-      try { await sumi.setState(snapshot); status.textContent = ''; }
-      catch (error) { status.textContent = error.message; }
-    });
-  }
-  document.getElementById('local-form').addEventListener('submit', event => {
-    event.preventDefault();
-    const text = input.value.trim();
-    if (!text || entries.length >= 150) return;
-    entries.push({ text, done: false });
-    input.value = '';
-    draw();
-    void save();
-  });
   const refresh = document.getElementById('refresh-tasks');
   const remoteStatus = document.getElementById('caldav-status');
   const agendaDays = document.getElementById('agenda-days');
   const weekRange = document.getElementById('week-range');
-  const otherTasks = document.getElementById('other-tasks');
-  const otherList = document.getElementById('caldav-other');
-  const localChecklist = document.getElementById('local-checklist');
   let firstDay = '';
   let lastLoadDay = '';
-
-  function formatDue(value, zone) {
-    const parts = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(value ?? '');
-    if (!parts) return '';
-    const [, year, month, day, hour, minute, second, utc] = parts;
-    const iso = year + '-' + month + '-' + day;
-    if (utc) {
-      const date = new Date(iso + 'T' + hour + ':' + minute + ':' + second + 'Z');
-      if (Number.isFinite(+date)) return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-    }
-    const date = new Date(iso + 'T12:00:00Z');
-    if (!Number.isFinite(+date)) return '';
-    const dayLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(date);
-    return hour ? dayLabel + ' · ' + hour + ':' + minute + (zone ? ' ' + zone : '') : dayLabel;
-  }
 
   const newTask = document.getElementById('new-caldav-task');
   const editor = document.getElementById('caldav-editor');
@@ -165,6 +85,7 @@
   let editorOpener = null;
   let createId;
   let loading = false;
+  let pendingNewTask = false;
   let writing = false;
 
   function setCalDavStatus(message) {
@@ -216,7 +137,7 @@
     else if (!refresh.disabled) refresh.focus();
   }
 
-  function taskRow(task, timeLabel = '') {
+  function taskRow(task, timeLabel) {
     const row = document.createElement('li');
     row.className = task.completed ? 'remote-task agenda-done' : 'remote-task';
     const fields = document.createElement('div');
@@ -226,7 +147,7 @@
     title.textContent = task.title;
     const details = document.createElement('span');
     details.className = 'task-details';
-    details.textContent = [timeLabel || formatDue(task.due, task.dueZone), 'Task', task.list].filter(Boolean).join(' · ');
+    details.textContent = [timeLabel, 'Task', task.list].filter(Boolean).join(' · ');
     row.dataset.resource = task.resource;
     if (task.editable) {
       const check = document.createElement('input');
@@ -328,14 +249,19 @@
       lastLoadDay = requestedDay;
       writableLists = result.lists.filter(list => list.writable);
       showAgenda(result.days);
-      otherList.replaceChildren(...result.otherTasks.map(task => taskRow(task)));
-      otherTasks.hidden = !result.otherTasks.length;
       const message = !result.connected ? 'Connect a calendar to see your events and due tasks.'
         : result.skipped ? 'Some calendars or task lists could not be loaded.' : '';
       setCalDavStatus([saved, message].filter(Boolean).join(' '));
     } catch (error) {
       setCalDavStatus(saved ? saved + ' Refresh to see the latest agenda. ' + error.message : error.message);
-    } finally { loading = false; updateCalDavControls(); }
+    } finally {
+      loading = false;
+      updateCalDavControls();
+      if (pendingNewTask) {
+        pendingNewTask = false;
+        startNewTask();
+      }
+    }
   }
 
   async function writeTask(calendar, change, afterSave) {
@@ -380,7 +306,14 @@
   });
   editTitle.addEventListener('input', () => editTitle.setCustomValidity(''));
   document.getElementById('cancel-caldav-task').addEventListener('click', closeEditor);
-  newTask.addEventListener('click', () => openEditor(null, newTask));
+  function startNewTask() {
+    if (loading) { pendingNewTask = true; return; }
+    if (writing) return;
+    if (!editor.hidden) { editTitle.focus(); return; }
+    if (writableLists.length) openEditor(null, newTask);
+    else setCalDavStatus('Connect a writable CalDAV task list to create a task.');
+  }
+  newTask.addEventListener('click', startNewTask);
   refresh.addEventListener('click', () => void loadCalDav());
   void loadCalDav();
   setInterval(() => {
@@ -390,16 +323,6 @@
   }, 60_000);
 
   sumi.onCommand(command => {
-    if (command !== 'new-task') return;
-    localChecklist.open = true;
-    if (input.disabled) focusTask = true;
-    else input.focus();
+    if (command === 'new-task') startNewTask();
   });
-  sumi.getState().then(value => {
-    if (Array.isArray(value)) entries = value;
-    draw();
-    input.disabled = false;
-    add.disabled = false;
-    if (focusTask) input.focus();
-  }).catch(error => { status.textContent = error.message; });
 </script>

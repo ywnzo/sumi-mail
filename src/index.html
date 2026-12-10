@@ -14,6 +14,7 @@
   <header class="window-chrome" aria-label="Sumi window" data-tauri-drag-region>
     <div class="window-leading" data-tauri-drag-region>
       <button class="icon-button reveal-sidebar" data-action="show-sidebar" data-icon="panel" title="Show sidebar" aria-label="Show sidebar" aria-controls="sidebar" aria-expanded="false"></button>
+      <button class="icon-button extension-back" type="button" id="extension-back" data-icon="left" title="Back to mail" aria-label="Back to mail" hidden></button>
     </div>
     <span class="window-caption" data-tauri-drag-region>Sumi</span>
     <div class="window-controls" aria-label="Window controls">
@@ -34,7 +35,7 @@
         <button class="nav-button" data-action="contacts" aria-label="Contacts" title="Contacts"><span data-icon="contacts"></span><span class="sidebar-text">Contacts</span></button>
         <button class="nav-button" data-action="shortcuts" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><span data-icon="keyboard"></span><span class="sidebar-text">Keyboard shortcuts</span></button>
         <button class="nav-button settings-button" data-action="settings" aria-label="Settings" title="Settings"><span data-icon="settings"></span><span class="sidebar-text">Settings</span></button>
-        <button class="profile" id="profile" data-action="settings" aria-label="Mailbox settings" title="Mailbox settings">
+        <button class="profile" id="profile" data-action="settings" data-value="accounts" aria-label="Mailbox settings" title="Mailbox settings">
           <span class="avatar profile-avatar" id="profile-avatar">H</span>
           <span class="profile-details"><strong id="profile-name">Hana Mori</strong><small id="profile-email">Sample mailbox</small></span>
           <span data-icon="chevrons"></span>
@@ -70,11 +71,7 @@
       <div id="reader-toolbar" class="reader-toolbar"></div>
       <div id="reader-scroll" class="reader-scroll"><div id="reader-content"></div></div>
     </main>
-    <section id="extension-view" aria-labelledby="extension-view-title" hidden>
-      <header class="extension-view-header">
-        <h1 id="extension-view-title"></h1>
-        <button class="button" type="button" id="extension-back"><span data-icon="left"></span> Mail</button>
-      </header>
+    <section id="extension-view" hidden>
       <div id="extension-frame"></div>
     </section>
   </div>
@@ -306,50 +303,78 @@
     </div>
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
-    <div class="dialog-form">
-      <header class="dialog-header"><h1 id="settings-title">Settings</h1><button class="icon-button" data-action="close-settings" data-icon="close" aria-label="Close settings"></button></header>
-      <div class="settings-content">
-        <h2>Mailboxes</h2><div id="accounts"></div>
-        <button class="button add-account-button" data-action="add-account"><span data-icon="plus"></span> Add an email account</button>
-        <h2>Appearance</h2>
-        <div class="appearance"><label for="theme">Theme</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option><option value="indigo">Indigo</option><option value="moss">Moss</option><option value="plum">Plum</option></select></div>
-        <div class="appearance"><label for="density">Density</label><select id="density"><option value="roomy">Roomy</option><option value="balanced">Balanced</option><option value="compact">Compact</option></select></div>
-        <div class="appearance"><label for="sidebar-mode">Sidebar</label><select id="sidebar-mode"><option value="expanded">Expanded</option><option value="collapsed">Icons only</option><option value="hidden">Hidden</option></select></div>
-        <div class="appearance"><label for="email-format">Email format</label><select id="email-format"><option value="html">Formatted HTML</option><option value="text">Plain text</option></select></div>
-        <div class="appearance"><label for="message-width">Message width</label><select id="message-width"><option value="centered">Centered</option><option value="full">Full width</option></select></div>
-        <section id="notification-settings" hidden>
-          <h2>Notifications</h2>
-          <div class="appearance">
-            <label><input id="mail-notifications" type="checkbox"> Notify me about new mail</label>
-            <button type="button" class="button" id="test-notification">Send test notification</button>
-          </div>
-          <p id="notification-status" class="form-status" role="status"></p>
-        </section>
-        <form id="ai-settings">
-          <h2>Assistant</h2>
-          <div class="appearance"><label for="ai-provider">Provider</label>
-            <select id="ai-provider" name="provider"><option value="codex">Codex CLI</option><option value="openai">OpenAI API</option><option value="claude">Claude CLI</option></select>
-          </div>
-          <div class="appearance"><label for="ai-model">Model</label><select id="ai-model" name="model"><option value="">Provider default</option></select></div>
-          <div class="appearance" id="ai-key-row" hidden><label id="ai-key-label" for="ai-key">API key</label><input id="ai-key" name="secret" type="password" maxlength="512" autocomplete="off"></div>
-          <div id="ai-codex-connection" hidden>
-            <p id="ai-codex-status" role="status"></p>
-            <button type="button" class="button" id="ai-codex-refresh">Check connection</button>
-          </div>
-          <p id="ai-provider-help"></p>
-          <button type="submit" class="button" id="ai-settings-save">Save provider</button>
-          <p id="ai-settings-status" role="status"></p>
-        </form>
-        <form id="bimi-settings" hidden>
-          <h2>Inbox brand logos</h2>
-          <label for="bimi-receiver">Receiving server’s authentication service hostname</label>
-          <p id="bimi-help">Your mail provider must deliver verified BIMI logos over IMAP. Enter the authentication service hostname supplied by your mail administrator for a server that validates BIMI and strips incoming BIMI and matching authentication headers. If your provider doesn’t supply logos, you can choose a local contact photo from the message’s three-dot menu.</p>
-          <div class="bimi-input">
-            <input id="bimi-receiver" type="text" maxlength="253" aria-describedby="bimi-help" spellcheck="false" autocomplete="off">
-            <button type="submit" class="button" id="save-bimi">Save</button>
-          </div>
-          <p id="bimi-status" role="status"></p>
-        </form>
+    <div class="settings-shell">
+      <header class="dialog-header">
+        <h1 id="settings-title">Settings</h1>
+        <button type="button" class="icon-button" data-action="close-settings" data-icon="close" aria-label="Close settings"></button>
+      </header>
+      <div class="settings-layout">
+        <div class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+          <button type="button" id="settings-tab-accounts" data-settings-tab="accounts" role="tab" aria-controls="settings-accounts" aria-selected="true"><span data-icon="inbox" aria-hidden="true"></span>Accounts</button>
+          <button type="button" id="settings-tab-appearance" data-settings-tab="appearance" role="tab" aria-controls="settings-appearance" aria-selected="false" tabindex="-1"><span data-icon="panel" aria-hidden="true"></span>Appearance</button>
+          <button type="button" id="settings-tab-reading" data-settings-tab="reading" role="tab" aria-controls="settings-reading" aria-selected="false" tabindex="-1"><span data-icon="text" aria-hidden="true"></span>Reading</button>
+          <button type="button" id="settings-tab-notifications" data-settings-tab="notifications" role="tab" aria-controls="settings-notifications" aria-selected="false" tabindex="-1"><span data-icon="unread" aria-hidden="true"></span>Notifications</button>
+          <button type="button" id="settings-tab-assistant" data-settings-tab="assistant" role="tab" aria-controls="settings-assistant" aria-selected="false" tabindex="-1"><span data-icon="chat" aria-hidden="true"></span>Assistant</button>
+        </div>
+        <div class="settings-content" id="settings-content">
+          <section class="settings-page" id="settings-accounts" role="tabpanel" aria-labelledby="settings-tab-accounts">
+            <h2>Accounts</h2>
+            <div id="accounts"></div>
+            <div class="settings-actions">
+              <button type="button" class="button" data-action="add-account"><span data-icon="plus" aria-hidden="true"></span> Add email account</button>
+              <button type="button" class="button" id="settings-calendar" data-action="settings-calendar" hidden><span data-icon="calendar" aria-hidden="true"></span> Calendar connection</button>
+            </div>
+            <form id="bimi-settings" hidden>
+              <h3>Inbox brand logos</h3>
+              <label for="bimi-receiver">Receiving server’s authentication hostname</label>
+              <p id="bimi-help">Use the hostname from your email administrator. Your mail provider must verify and deliver BIMI logos.</p>
+              <div class="bimi-input">
+                <input id="bimi-receiver" type="text" maxlength="253" aria-describedby="bimi-help" spellcheck="false" autocomplete="off">
+                <button type="submit" class="button" id="save-bimi">Save</button>
+              </div>
+              <p id="bimi-status" role="status"></p>
+            </form>
+          </section>
+          <section class="settings-page" id="settings-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" hidden>
+            <h2>Appearance</h2>
+            <div class="appearance"><label for="theme">Theme</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option><option value="indigo">Indigo</option><option value="moss">Moss</option><option value="plum">Plum</option></select></div>
+            <div class="appearance"><label for="density">Density</label><select id="density"><option value="roomy">Roomy</option><option value="balanced">Balanced</option><option value="compact">Compact</option></select></div>
+            <div class="appearance"><label for="sidebar-mode">Sidebar</label><select id="sidebar-mode"><option value="expanded">Expanded</option><option value="collapsed">Icons only</option><option value="hidden">Hidden</option></select></div>
+          </section>
+          <section class="settings-page" id="settings-reading" role="tabpanel" aria-labelledby="settings-tab-reading" hidden>
+            <h2>Reading</h2>
+            <div class="appearance"><label for="email-format">Email format</label><select id="email-format"><option value="html">Formatted HTML</option><option value="text">Plain text</option></select></div>
+            <div class="appearance"><label for="message-width">Message width</label><select id="message-width"><option value="centered">Centered</option><option value="full">Full width</option></select></div>
+          </section>
+          <section class="settings-page" id="settings-notifications" role="tabpanel" aria-labelledby="settings-tab-notifications" tabindex="0" hidden>
+            <h2>Notifications</h2>
+            <p class="settings-note" id="notification-unavailable">Desktop notifications are available in the Linux app.</p>
+            <div id="notification-settings" hidden>
+              <div class="appearance">
+                <label><input id="mail-notifications" type="checkbox"> Notify me about new mail</label>
+                <button type="button" class="button" id="test-notification">Send test notification</button>
+              </div>
+              <p id="notification-status" class="form-status" role="status"></p>
+            </div>
+          </section>
+          <section class="settings-page" id="settings-assistant" role="tabpanel" aria-labelledby="settings-tab-assistant" hidden>
+            <h2>Assistant</h2>
+            <form id="ai-settings">
+              <div class="appearance"><label for="ai-provider">Provider</label>
+                <select id="ai-provider" name="provider"><option value="codex">Codex CLI</option><option value="openai">OpenAI API</option><option value="claude">Claude CLI</option></select>
+              </div>
+              <div class="appearance"><label for="ai-model">Model</label><select id="ai-model" name="model"><option value="">Provider default</option></select></div>
+              <div class="appearance" id="ai-key-row" hidden><label id="ai-key-label" for="ai-key">API key</label><input id="ai-key" name="secret" type="password" maxlength="512" autocomplete="off"></div>
+              <div id="ai-codex-connection" hidden>
+                <p id="ai-codex-status" role="status"></p>
+                <button type="button" class="button" id="ai-codex-refresh">Check connection</button>
+              </div>
+              <p id="ai-provider-help"></p>
+              <button type="submit" class="button" id="ai-settings-save">Save provider</button>
+              <p id="ai-settings-status" role="status"></p>
+            </form>
+          </section>
+        </div>
       </div>
     </div>
   </dialog>

@@ -136,11 +136,17 @@ pub fn initialize(db: &Connection) -> rusqlite::Result<()> {
             "90b35fe676b3b60b61b5ce0feea3dfeab937c4bbb14583966b09e82d40ed3351"
                 | "278ae72862a63e883d7ee5854c3257182c190e2940035bd5cfc21a29cf9c3f32"
                 | "8d6137684cdff5c5c469414daa9a402aa93feff7edb7eb3bf23185674004cd12"
+                | "b2f66ccc4a1b2c8b3824e70699fadff14d252e0f2f4c41dd90a9b65e71b9fe44"
         )
     }) {
         db.execute(
-            "UPDATE workspace_plugins SET html=?1 WHERE id='agenda'",
-            [bundled_agenda()],
+            "UPDATE workspace_plugins
+             SET html=?1, manifest=json_set(manifest, '$.description', ?2)
+             WHERE id='agenda'",
+            [
+                bundled_agenda(),
+                "Calendar events and due tasks for the next seven days.",
+            ],
         )?;
     }
     Ok(())

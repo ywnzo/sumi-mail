@@ -14,15 +14,11 @@ export function groupAgendaWeek({ events = [], tasks = [] }, start) {
     return { day, next: addDays(day, 1), date: dayKey(day), entries: [] };
   });
   const byDate = new Map(days.map(day => [day.date, day]));
-  const otherTasks = [];
 
   for (const task of tasks) {
     const due = eventDate(task.due, task.dueZone);
     const day = Number.isFinite(+due) ? byDate.get(dayKey(due)) : undefined;
-    if (!day) {
-      otherTasks.push(task);
-      continue;
-    }
+    if (!day) continue;
     const timed = task.due.includes('T');
     day.entries.push({
       kind: 'task', item: task, time: timed ? 'Due ' + time.format(due) : 'Due',
@@ -53,6 +49,5 @@ export function groupAgendaWeek({ events = [], tasks = [] }, start) {
       date,
       entries: entries.sort((a, b) => a.order - b.order).map(({ order, ...entry }) => entry),
     })),
-    otherTasks,
   };
 }

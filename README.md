@@ -24,7 +24,7 @@ Refresh from the toolbar or let Sumi refresh the active mailbox every three minu
 
 Compose, reply, forward, attach files, and save local drafts. Drafts are saved explicitly or when closing the composer. Attachment downloads go to the system Downloads directory and keep existing files with the same name. When an SMTP server accepts a message, Sumi keeps a local Sent copy and attempts to add it to the provider’s Sent folder.
 
-Sumi defaults to a dark theme and an icon-only sidebar. Search, refresh, and sorting sit in the mailbox header. The sidebar carries its own collapse control. Use **Show sidebar** in the title bar to reopen it when hidden. Use **Settings → Appearance** to choose Dark, Light, System, Indigo, Moss, or Plum, select Roomy, Balanced, or Compact density, or expand or hide the sidebar. Press **Ctrl+Space** in the mailbox to open the command launcher.
+Sumi defaults to a dark theme and an icon-only sidebar. Search, refresh, and sorting sit in the mailbox header. The sidebar carries its own collapse control. Use **Show sidebar** in the title bar to reopen it when hidden. Use **Settings → Appearance** to choose a theme or density, or expand or hide the sidebar. Use **Settings → Reading** to set message width and format. Press **Ctrl+Space** in the mailbox to open the command launcher.
 
 The reader displays formatted HTML with supported newsletter styles and a plain-text alternative. Embedded raster images are available offline. Use **Show images** below the message’s three-dot button to fetch hosted raster images over HTTPS for one message. **Always load images from this sender** saves a local preference for that sender address in the receiving mailbox. Revoke it from the same menu. Email scripts, external stylesheets, and active elements are filtered out. Older cached messages acquire the updated formatted version on their next refresh. OAuth, custom-folder management, a complete historical archive, and signed installers are outside this version.
 
@@ -35,7 +35,7 @@ Open **Calendar** from the sidebar or the command launcher. Connect an HTTPS Cal
 
 Sumi discovers event calendars, shows the month and day agenda, and reads all-day, timed, and recurring events. On a writable calendar you can create, edit, and delete individual events and recurring series. Series with individually modified occurrences are available to view. A read-only or shared calendar uses the permissions advertised by its server.
 
-**Agenda** shows calendar events and CalDAV tasks due today and over the following six days for the active account, grouped by date. Tasks outside that window are under **Other tasks**. Use **New task** to create a task on a writable list, **Edit** to change its title or due date, and its checkbox to complete or reopen it. Use **Refresh** to fetch changes. Agenda keeps its local checklist separately. Recurring tasks and read-only lists remain viewable. Google Tasks is separate from the Google Calendar CalDAV connection.
+**Agenda** shows calendar events and CalDAV tasks due today and over the following six days for the active account, grouped by date. Use **New task** to create a task on a writable list, **Edit** to change its title or due date, and its checkbox to complete or reopen it. Use **Refresh** to fetch changes. Recurring tasks and read-only lists remain viewable. Google Tasks is separate from the Google Calendar CalDAV connection.
 
 The system tray has **Open Sumi** and **Quit Sumi**. Closing the window keeps inbox checks and mail backfill running when a tray is available. Sumi checks for new mail about every three minutes and shows Linux desktop notifications for new unread messages, without including sender names or subjects. **Settings → Notifications** lets you disable alerts or send a test notification.
 
@@ -53,7 +53,7 @@ Open **Draft with AI** in the composer to generate text from your instructions. 
 
 ### Plugins and custom styles
 
-Open **Plugins** in the sidebar or search for **Manage plugins** with **Ctrl+Space**. Use **Install Agenda** to add a personal checklist, or **Install from file** to load a plugin. Enable or disable each plugin, pin it to the sidebar, and choose whether it opens in the full workspace or in the reader pane beside your inbox. The launcher lists enabled plugins and their commands.
+Open **Plugins** in the sidebar or search for **Manage plugins** with **Ctrl+Space**. Use **Install Agenda** to add a seven-day calendar and task view, or **Install from file** to load a plugin. Enable or disable each plugin, pin it to the sidebar, and choose whether it opens in the full workspace or in the reader pane beside your inbox. The launcher lists enabled plugins and their commands.
 
 Use **Plugins → Workspace CSS** to customize Sumi’s layout, colors, and typography. For example, `:root { --sidebar-width: 180px; }` changes the expanded sidebar width. **Restore defaults** removes your stylesheet. Each plugin styles its own view.
 

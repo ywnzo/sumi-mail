@@ -15,6 +15,7 @@ const builtinCalendar = {
 export function createPlugins({ account, openCalendar, openLauncher, confirm, notify, errorMessage }) {
   const manager = $('extensions');
   const view = $('extension-view');
+  const back = $('extension-back');
   const workspace = $('workspace');
   const nav = $('extension-nav');
   const list = $('extension-list');
@@ -93,10 +94,12 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     active = undefined;
     delete workspace.dataset.extension;
     view.hidden = true;
+    back.hidden = true;
     render();
     if (restoreFocus) {
       const entry = Array.from(nav.querySelectorAll('button')).find(button => button.dataset.value === id);
-      (entry?.getClientRects().length ? entry : $('search')).focus({ preventScroll: true });
+      const candidates = [entry, $('search'), $('reader-toolbar').querySelector('button'), document.querySelector('.reveal-sidebar')];
+      candidates.find(element => element?.getClientRects().length)?.focus({ preventScroll: true });
     }
   }
 
@@ -127,9 +130,10 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     active = target;
     workspace.dataset.extension = target.placement;
     view.hidden = false;
-    $('extension-view-title').textContent = entry.manifest.name;
+    view.setAttribute('aria-label', entry.manifest.name);
+    back.hidden = false;
     $('extension-frame').replaceChildren(frame);
-    $('extension-back').focus({ preventScroll: true });
+    back.focus({ preventScroll: true });
     render();
     if (native) {
       frame.src = location.protocol === 'tauri:' ? 'sumi-plugin://localhost/' + id
@@ -245,7 +249,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     finally { changing = false; }
   }
 
-  $('extension-back').addEventListener('click', () => close(true));
+  back.addEventListener('click', () => close(true));
   $('extensions-close').addEventListener('click', () => { if (!changing) manager.close(); });
   manager.addEventListener('cancel', event => { if (changing) event.preventDefault(); });
   $('extension-import').addEventListener('change', event => {
@@ -263,7 +267,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
       return response.text();
     }));
     await install(parsePlugin(JSON.stringify({ manifest: { id: 'agenda', name: 'Agenda', api: 1,
-      description: 'A personal checklist beside your inbox.', commands: [{ id: 'new-task', title: 'Add an agenda task' }] }, html })), true);
+      description: 'Calendar events and due tasks for the next seven days.', commands: [{ id: 'new-task', title: 'Add an agenda task' }] }, html })), true);
   }));
 
   list.addEventListener('change', event => {
@@ -324,6 +328,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
 
   return {
     showManager, open, close,
+    isOpen: () => Boolean(active),
     commands: () => records().filter(entry => entry.enabled).flatMap(({ manifest }) => [
       { title: 'Open ' + manifest.name, glyph: manifest.id === 'calendar' ? 'calendar' : 'extensions',
         action: 'extension-open', section: 'Plugins',

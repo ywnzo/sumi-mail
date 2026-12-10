@@ -3,6 +3,7 @@ import { cleanMailLabel } from './mail-text.js';
 import { call, native } from './api.js';
 import { createLauncher } from './launcher.js';
 import { createCalendar } from './calendar.js';
+import { createSettingsNavigation } from './settings-navigation.js';
 import { createContactBook } from './contacts.js';
 import { initRecipientSuggestions } from './recipient-suggestions.js';
 import { sameReaderContent } from './reader-content.js';
@@ -33,6 +34,7 @@ let composeBusy = false;
 initRecipientSuggestions(composeForm, () => currentDraft?.account);
 const contactBook = createContactBook({ confirm: confirmAction, errorMessage });
 const calendar = createCalendar({ confirm: confirmAction, errorMessage });
+const settingsNavigation = createSettingsNavigation($('settings'));
 let toastTimer;
 let lastRendered = null;
 let lastContent;
@@ -578,6 +580,7 @@ $('file-input').addEventListener('change', async event => {
 });
 
 function renderAccounts() {
+  $('settings-calendar').hidden = !state.account.id || state.account.id === demo.id;
   $('accounts').innerHTML = availableAccounts().map(account => `<div class="account-row">
     <span><strong>${escape(account.name)}</strong><small>${escape(account.id === 'demo' ? 'Sample mailbox' : account.email)}</small></span>
     <button class="button" data-action="use-account" data-value="${escape(account.id)}" aria-pressed="${state.account.id === account.id}">${state.account.id === account.id ? 'Active' : 'Open'}</button>
@@ -791,7 +794,10 @@ function launcherCommands(searching) {
     command('Manage plugins', 'extensions', 'extensions', 'Plugins', 'install workspace CSS extensions'),
     ...plugins.commands(),
     command('Open contacts', 'contacts', 'contacts', 'Mail', 'contact book address recipients'),
-    command('Open settings', 'settings', 'settings', 'Settings', 'preferences config configuration appearance'),
+    command('Open settings', 'settings', 'settings', 'Settings', 'preferences config configuration'),
+    ...['Accounts', 'Appearance', 'Reading', 'Notifications', 'Assistant'].map(section =>
+      command(section + ' settings', 'settings', 'settings', 'Settings', 'preferences', section.toLowerCase())),
+    ...(plugins.isOpen() ? [command('Back to mail', 'left', 'close-plugin', 'Mail')] : []),
     command('Open mail assistant', 'chat', 'assistant', 'Mail', 'AI chat summarize draft'),
     command('Add an email account', 'plus', 'add-account', 'Accounts', 'connect setup onboarding'),
     command('Refresh mailbox', 'refresh', 'sync', 'Mail', 'sync receive fetch'),
@@ -908,6 +914,7 @@ async function handleAction(action, value, message) {
   switch (action) {
     case 'open': plugins.close(); return openMessage(value, true);
     case 'extensions': return plugins.showManager();
+    case 'close-plugin': return plugins.close(true);
     case 'extension-open':
       if (narrowNav.matches) toggleNav(false);
       return plugins.open(value);
@@ -990,10 +997,11 @@ async function handleAction(action, value, message) {
     case 'remove-file': currentDraft.files.splice(Number(value), 1); showFiles(); return;
     case 'assistant': mailAssistant.open(); return;
     case 'contacts': return contactBook.open(state.account.id);
+    case 'settings-calendar': $('settings').close(); return handleAction('calendar');
     case 'calendar': return state.account.id ? calendar.open(state.account) : accountSetup.open();
     case 'settings':
       renderAccounts();
-      $('settings').showModal();
+      settingsNavigation.open(value);
       void loadBimiSettings();
       void loadAssistantSettings();
       return;
@@ -1057,6 +1065,8 @@ if (native) {
     if (active == null) return;
     notificationToggle.checked = active;
     $('notification-settings').hidden = false;
+    $('notification-unavailable').hidden = true;
+    $('settings-notifications').removeAttribute('tabindex');
   }).catch(error => showToast(errorMessage(error)));
   window.__TAURI__.event.listen('sumi-inbox-refreshed', ({ payload }) => {
     if (payload === state.account.id && state.folder === 'inbox' && !state.syncing.has(payload)) {

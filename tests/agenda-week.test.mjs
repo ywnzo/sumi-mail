@@ -36,5 +36,5 @@ test('each day combines events in progress and due tasks without including the e
   assert.deepEqual(result.days[1].entries.map(({ item }) => item.title), ['Spans the first days']);
   assert.equal(result.days[2].entries.length, 0);
   assert.deepEqual(result.days[6].entries.map(({ item }) => item.title), ['Midnight cutoff']);
-  assert.deepEqual(result.otherTasks.map(({ title }) => title), ['Later task', 'Undated']);
+  assert.ok(result.days.every(({ entries }) => entries.every(({ item }) => !['Later task', 'Undated'].includes(item.title))));
 });
