@@ -137,6 +137,7 @@ pub fn initialize(db: &Connection) -> rusqlite::Result<()> {
                 | "278ae72862a63e883d7ee5854c3257182c190e2940035bd5cfc21a29cf9c3f32"
                 | "8d6137684cdff5c5c469414daa9a402aa93feff7edb7eb3bf23185674004cd12"
                 | "b2f66ccc4a1b2c8b3824e70699fadff14d252e0f2f4c41dd90a9b65e71b9fe44"
+                | "6c8e1425a4d39054348c8455e9aff47b7ad35c11d55cd07d063d40cc195353ca"
         )
     }) {
         db.execute(

@@ -1,5 +1,6 @@
 import { call, native } from './api.js';
 import { hideOrphanedEmailMetadata, prepareEmailStyle, takeInlineStyles } from './email-style.js';
+import { hasConditionalEmailMarkup, visibleEmailText } from './mail-text.js';
 import { $ } from './render.js';
 
 const frameStyle = new URL('./mail-frame.css', import.meta.url).href;
@@ -23,6 +24,7 @@ export function createFormattedReader({ shortcut, onError }) {
   let resize;
   let plainShown = true;
   let autoAttempted = false;
+  let recoverPlain = false;
 
   function setTheme(theme) {
     const root = frame?.contentDocument?.documentElement;
@@ -32,18 +34,39 @@ export function createFormattedReader({ shortcut, onError }) {
   function showPlain() {
     plainShown = true;
     $('letter-plain').hidden = false;
-    $('letter-rich').hidden = true;
+    if (recoverPlain && formatted && !frame) showFormatted(true);
+    if (recoverPlain && frame?.dataset.ready && !$('letter-rich').hidden) replacePlainFromFrame();
+    updateFrameVisibility();
     updateImageControls();
     $('letter-format').querySelector('[data-action="toggle-format"] span').textContent = 'Show formatted message';
   }
 
   function showFrame() {
     plainShown = false;
-    $('letter-rich').hidden = false;
+    updateFrameVisibility();
     $('letter-plain').hidden = true;
     updateImageControls();
     startAutomaticImages();
     $('letter-format').querySelector('[data-action="toggle-format"] span').textContent = 'Read as plain text';
+  }
+
+  function updateFrameVisibility() {
+    const output = $('letter-rich');
+    const readingProbe = Boolean(plainShown && recoverPlain && frame && !frame.dataset.ready);
+    output.classList.toggle('letter-probe', readingProbe);
+    output.inert = readingProbe;
+    output.hidden = plainShown && !readingProbe;
+  }
+
+  function replacePlainFromFrame() {
+    const source = frame?.contentDocument?.getElementById('email-content');
+    const plain = $('letter-plain');
+    if (!source || !plain) return;
+    const content = visibleEmailText(source, document);
+    if (!content.textContent.trim()) return;
+    prepareLinks(content);
+    plain.classList.add('letter-plain-projected');
+    plain.replaceChildren(content);
   }
 
   function prepareLinks(fragment) {
@@ -164,12 +187,14 @@ export function createFormattedReader({ shortcut, onError }) {
     updateImageControls();
   }
 
-  function showFormatted() {
+  function showFormatted(plainProbe = false) {
     const output = $('letter-rich');
     if (!output || !formatted) return;
     if (frame) {
-      if (frame.dataset.ready) showFrame();
-      else plainShown = false;
+      if (!plainProbe) {
+        if (frame.dataset.ready) showFrame();
+        else { plainShown = false; updateFrameVisibility(); }
+      }
       return;
     }
     const candidate = document.createElement('iframe');
@@ -180,7 +205,7 @@ export function createFormattedReader({ shortcut, onError }) {
     candidate.height = '1';
     candidate.srcdoc = frameSource;
     frame = candidate;
-    plainShown = false;
+    if (!plainProbe) plainShown = false;
     candidate.addEventListener('load', () => {
       if (frame !== candidate || !candidate.isConnected) return;
       const doc = candidate.contentDocument;
@@ -188,6 +213,7 @@ export function createFormattedReader({ shortcut, onError }) {
       if (!body) {
         candidate.remove();
         frame = undefined;
+        recoverPlain = false;
         showPlain();
         $('email-image-status').textContent = 'Formatted content couldn’t be displayed.';
         updateImageControls();
@@ -205,6 +231,10 @@ export function createFormattedReader({ shortcut, onError }) {
       setTheme(document.documentElement.dataset.theme);
       candidate.dataset.ready = 'true';
       if (!plainShown) showFrame();
+      else {
+        if (recoverPlain) replacePlainFromFrame();
+        updateFrameVisibility();
+      }
       const maxHeight = 65_000;
       function fit(actualHeight) {
         if (frame !== candidate || !actualHeight) return;
@@ -222,8 +252,8 @@ export function createFormattedReader({ shortcut, onError }) {
       });
       resize.observe(doc.body, { box: 'border-box' });
     }, { once: true });
-    output.hidden = false;
     output.replaceChildren(candidate);
+    updateFrameVisibility();
   }
 
   function select(message) {
@@ -234,6 +264,7 @@ export function createFormattedReader({ shortcut, onError }) {
     resize?.disconnect();
     resize = undefined;
     frame = undefined;
+    recoverPlain = hasConditionalEmailMarkup(message?.body);
     if (!message) return;
     const toolbar = $('letter-format');
     const trigger = $('letter-format-trigger');

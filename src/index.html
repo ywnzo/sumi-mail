@@ -14,6 +14,7 @@
   <header class="window-chrome" aria-label="Sumi window" data-tauri-drag-region>
     <div class="window-leading" data-tauri-drag-region>
       <button class="icon-button reveal-sidebar" data-action="show-sidebar" data-icon="panel" title="Show sidebar" aria-label="Show sidebar" aria-controls="sidebar" aria-expanded="false"></button>
+      <button class="icon-button title-agenda" type="button" id="title-agenda" data-action="agenda-shortcut" data-icon="calendar" title="Open Agenda" aria-label="Agenda" aria-controls="extension-view" aria-expanded="false"></button>
       <button class="icon-button extension-back" type="button" id="extension-back" data-icon="left" title="Back to mail" aria-label="Back to mail" hidden></button>
     </div>
     <span class="window-caption" data-tauri-drag-region>Sumi</span>
@@ -340,6 +341,11 @@
             <div class="appearance"><label for="theme">Theme</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option><option value="indigo">Indigo</option><option value="moss">Moss</option><option value="plum">Plum</option></select></div>
             <div class="appearance"><label for="density">Density</label><select id="density"><option value="roomy">Roomy</option><option value="balanced">Balanced</option><option value="compact">Compact</option></select></div>
             <div class="appearance"><label for="sidebar-mode">Sidebar</label><select id="sidebar-mode"><option value="expanded">Expanded</option><option value="collapsed">Icons only</option><option value="hidden">Hidden</option></select></div>
+            <div class="appearance">
+              <label for="agenda-dock">Always show Agenda on wide windows</label>
+              <input id="agenda-dock" type="checkbox" aria-describedby="agenda-dock-help">
+            </div>
+            <p class="settings-note" id="agenda-dock-help">Shows beside mail at 1,320 px or wider when Agenda is enabled.</p>
           </section>
           <section class="settings-page" id="settings-reading" role="tabpanel" aria-labelledby="settings-tab-reading" hidden>
             <h2>Reading</h2>

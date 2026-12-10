@@ -9,6 +9,12 @@ export function cleanMailLabel(value) {
     .trim();
 }
 
+const conditionalEmailMarkup = /<!--\s*\[if\b[^\]\r\n]{1,60}\]\s*>\s*(?:<!-->|-->)?|(?:<!--\s*)?<!\s*\[endif\]\s*-->/i;
+
+export function hasConditionalEmailMarkup(value) {
+  return conditionalEmailMarkup.test(value ?? '');
+}
+
 function webAddress(text) {
   try {
     const url = new URL(/^www\./i.test(text) ? 'https://' + text : text);
@@ -65,7 +71,8 @@ export function mailBlocks(value) {
     body = [];
     list = undefined;
   };
-  const lines = value.replace(/\r\n?/g, '\n').split('\n');
+  const lines = value.replace(new RegExp(conditionalEmailMarkup.source, 'gi'), '')
+    .replace(/\r\n?/g, '\n').split('\n');
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     const heading = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
@@ -146,4 +153,40 @@ export function renderMailText(container, value) {
     content.append(element);
   }
   container.replaceChildren(content);
+}
+
+const readableTags = new Set([
+  'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'div', 'em', 'h1', 'h2', 'h3', 'h4',
+  'h5', 'h6', 'hr', 'i', 'li', 'ol', 'p', 'pre', 's', 'strong', 'sub', 'sup', 'u', 'ul',
+]);
+const layoutBlocks = new Set(['center', 'table', 'tr', 'dd', 'dt']);
+
+export function visibleEmailText(source, document) {
+  const view = source.ownerDocument.defaultView;
+  const fragment = document.createDocumentFragment();
+  function append(node, destination) {
+    if (node.nodeType === 3) {
+      destination.append(document.createTextNode(node.textContent));
+      return;
+    }
+    if (node.nodeType !== 1 || node.hidden) return;
+    const tag = node.localName;
+    const style = view.getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return;
+    if (tag === 'img') {
+      if (node.alt) destination.append(document.createTextNode(node.alt));
+      return;
+    }
+    const readableTag = layoutBlocks.has(tag) ? 'div' : readableTags.has(tag) ? tag : null;
+    const element = readableTag ? document.createElement(readableTag) : destination;
+    if (readableTag === 'a' && node.getAttribute('role') === 'link') {
+      const href = webAddress(node.title);
+      if (href) element.setAttribute('href', href);
+    }
+    for (const child of node.childNodes) append(child, element);
+    if (readableTag) destination.append(element);
+    if (tag === 'td' || tag === 'th') destination.append(document.createTextNode(' '));
+  }
+  for (const child of source.childNodes) append(child, fragment);
+  return fragment;
 }

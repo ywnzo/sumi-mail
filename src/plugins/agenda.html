@@ -13,6 +13,11 @@
   form, li { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
   input, button { font: inherit; color: inherit; }
   button { background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; cursor: pointer; }
+  .agenda-icon { display: grid; place-items: center; width: 31px; height: 31px; padding: 0; border-color: transparent; color: var(--muted); }
+  .agenda-icon:hover:not(:disabled) { background: color-mix(in srgb, currentColor 9%, transparent); }
+  .agenda-icon:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+  .agenda-icon:disabled { opacity: .48; cursor: default; }
+  .agenda-icon svg { width: 18px; height: 18px; }
   ul { padding: 0; margin: 5px 0; }
   header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
   .remote-task { align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
@@ -48,8 +53,12 @@
 <main>
   <section aria-labelledby="caldav-title">
     <header><h1 id="caldav-title">Next 7 days</h1><div class="task-actions">
-      <button type="button" id="new-caldav-task" aria-controls="caldav-editor" aria-expanded="false" hidden>New task</button>
-      <button type="button" id="refresh-tasks">Refresh</button>
+      <button type="button" class="agenda-icon" id="new-caldav-task" title="New task" aria-label="New task" aria-controls="caldav-editor" aria-expanded="false" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button type="button" class="agenda-icon" id="refresh-tasks" title="Refresh agenda" aria-label="Refresh agenda">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M5.2 9a7.3 7.3 0 0 1 12.2-3L20 9M4 15l2.6 3a7.3 7.3 0 0 0 12.2-3"/></svg>
+      </button>
     </div></header>
     <p id="week-range"></p>
     <p id="caldav-status" role="status">Loading your agenda…</p>

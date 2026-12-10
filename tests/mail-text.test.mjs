@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { cleanMailLabel, mailBlocks, mailInline } from '../src/mail-text.js';
+import { cleanMailLabel, hasConditionalEmailMarkup, mailBlocks, mailInline } from '../src/mail-text.js';
 
 test('mail labels preserve words from mixed languages and remove emoji sequences and controls', () => {
   assert.equal(cleanMailLabel('🔥 👨‍👩‍👦 𝑯𝒆𝒍𝒍𝒐 \u202e Česko・東京 ✦ 🇨🇿 1️⃣'), 'Hello Česko・東京');
@@ -21,4 +21,12 @@ test('plain mail links only to web addresses and keeps surrounding punctuation',
     ['https://example.com/a_(b)', 'https://www.example.org/']);
   assert.ok(tokens.some(token => token.text.includes('. javascript:alert')));
   assert.equal(mailInline('[launch](javascript:alert(1))').length, 1);
+});
+
+
+test('plain mail omits visible Outlook conditional-comment tokens', () => {
+  const source = "Visible sentence.\n<!--[if !mso]><!-->\n<!--[if false]><!-->\nThe actual message.\n<!--<![endif]-->";
+  assert.equal(hasConditionalEmailMarkup(source), true);
+  assert.equal(mailBlocks(source).map(block => block.text).join(' '), 'Visible sentence. The actual message.');
+  assert.equal(hasConditionalEmailMarkup('A normal HTML example: <div>Sample</div>'), false);
 });

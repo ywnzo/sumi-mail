@@ -361,6 +361,7 @@ async function switchAccount(id, syncAfter = true) {
   }
   clearSelection();
   state.account = account;
+  plugins.accountChanged();
   state.messages = [];
   retainedMail.clear();
   history.clear();
@@ -912,9 +913,10 @@ async function copySender(address) {
 
 async function handleAction(action, value, message) {
   switch (action) {
-    case 'open': plugins.close(); return openMessage(value, true);
+    case 'open': plugins.showMail(); return openMessage(value, true);
     case 'extensions': return plugins.showManager();
-    case 'close-plugin': return plugins.close(true);
+    case 'close-plugin': return plugins.showMail(true);
+    case 'agenda-shortcut': return plugins.toggleAgenda();
     case 'extension-open':
       if (narrowNav.matches) toggleNav(false);
       return plugins.open(value);
@@ -967,7 +969,7 @@ async function handleAction(action, value, message) {
       else setPreference('sidebar', workspace.dataset.sidebar === 'expanded' ? 'collapsed' : 'expanded');
       return;
     case 'folder':
-      plugins.close();
+      plugins.showMail();
       clearSelection();
       state.folder = value;
       state.query = '';

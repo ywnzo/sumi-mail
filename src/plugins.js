@@ -7,6 +7,7 @@ import { parsePlugin, pluginFileLimit, validCalendarRange } from './plugin-forma
 
 const cssKey = 'sumi.workspace.css';
 const preferencesKey = 'sumi.workspace.extensions';
+const agendaDockKey = 'sumi.workspace.agenda-dock';
 const builtinCalendar = {
   manifest: { id: 'calendar', name: 'Calendar', description: 'CalDAV and Google Calendar', permissions: [], network: [], commands: [] },
   native: true,
@@ -16,6 +17,11 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
   const manager = $('extensions');
   const view = $('extension-view');
   const back = $('extension-back');
+  const agendaButton = $('title-agenda');
+  const agendaDock = $('agenda-dock');
+  const wide = matchMedia('(min-width: 1320px)');
+  let accountReady = false;
+  agendaDock.checked = localStorage.getItem(agendaDockKey) === '1';
   const workspace = $('workspace');
   const nav = $('extension-nav');
   const list = $('extension-list');
@@ -45,7 +51,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     nav.innerHTML = records().filter(entry => entry.enabled && preferences[entry.manifest.id]?.pinned !== false)
       .map(({ manifest }) => '<button type="button" class="nav-button" data-action="extension-open" data-value="' +
         escape(manifest.id) + '" aria-label="' + escape(manifest.name) + '" title="' + escape(manifest.name) + '"' +
-        (active?.id === manifest.id ? ' aria-current="page"' : '') + '>' + icon(manifest.id === 'calendar' ? 'calendar' : 'extensions') +
+        (active?.id === manifest.id && active.placement !== 'dock' ? ' aria-current="page"' : '') + '>' + icon(manifest.id === 'calendar' ? 'calendar' : 'extensions') +
         '<span class="sidebar-text">' + escape(manifest.name) + '</span></button>').join('');
     list.innerHTML = records().map(({ manifest, enabled, native: integrated }) => {
       const id = manifest.id;
@@ -67,6 +73,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
   async function refresh() {
     installed = await call('workspace_plugins');
     if (active && !find(active.id)?.enabled) close();
+    syncAgendaDock();
     render();
   }
 
@@ -87,20 +94,68 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     render();
   }
 
-  function close(restoreFocus = false) {
+  function focusMail(id) {
+    const entry = Array.from(nav.querySelectorAll('button')).find(button => button.dataset.value === id);
+    const candidates = [entry, $('search'), $('reader-toolbar').querySelector('button'), agendaButton];
+    candidates.find(element => element?.getClientRects().length)?.focus({ preventScroll: true });
+  }
+
+  function applyPlacement() {
+    const visible = Boolean(active && (active.placement !== 'dock' || wide.matches));
+    view.hidden = !visible;
+    back.hidden = !visible || active?.placement === 'dock';
+    if (visible) workspace.dataset.extension = active.placement;
+    else delete workspace.dataset.extension;
+    const agendaVisible = visible && active?.id === 'agenda';
+    agendaButton.setAttribute('aria-expanded', String(agendaVisible));
+    agendaButton.title = !agendaVisible ? 'Open Agenda'
+      : active.placement === 'dock' ? 'Expand Agenda' : 'Back to mail';
+  }
+
+  function close() {
     if (!active) return;
-    const id = active.id;
     active.frame.remove();
     active = undefined;
-    delete workspace.dataset.extension;
-    view.hidden = true;
-    back.hidden = true;
+    applyPlacement();
     render();
-    if (restoreFocus) {
-      const entry = Array.from(nav.querySelectorAll('button')).find(button => button.dataset.value === id);
-      const candidates = [entry, $('search'), $('reader-toolbar').querySelector('button'), document.querySelector('.reveal-sidebar')];
-      candidates.find(element => element?.getClientRects().length)?.focus({ preventScroll: true });
+  }
+
+  function canDockAgenda() {
+    const agenda = find('agenda');
+    return accountReady && agendaDock.checked && agenda?.enabled && agenda.bundledAgenda;
+  }
+
+  function syncAgendaDock() {
+    if (active?.placement === 'dock') {
+      if (canDockAgenda()) applyPlacement();
+      else close();
+    } else if (!active && wide.matches && canDockAgenda()) {
+      void open('agenda', undefined, 'dock').catch(error => notify(errorMessage(error)));
     }
+  }
+
+  function showMail(restoreFocus = false) {
+    if (active?.placement === 'dock') return;
+    const id = active?.id;
+    if (id === 'agenda' && wide.matches && canDockAgenda()) {
+      active.placement = 'dock';
+      applyPlacement();
+      render();
+    } else {
+      close();
+      syncAgendaDock();
+    }
+    if (restoreFocus) focusMail(id);
+  }
+
+  async function toggleAgenda() {
+    if (!find('agenda')?.enabled) {
+      showManager();
+      if (find('agenda')) status.textContent = 'Enable Agenda to open it.';
+      return;
+    }
+    if (active?.id === 'agenda' && active.placement !== 'dock') showMail(true);
+    else await open('agenda', undefined, active?.placement === 'dock' ? 'workspace' : placement('agenda'));
   }
 
   const appearance = () => ({ theme: document.documentElement.dataset.theme, palette: document.documentElement.dataset.palette });
@@ -109,12 +164,18 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     if (active === target) target.frame.contentWindow?.postMessage({ ...data, session: target.session }, '*');
   }
 
-  async function open(id, command) {
+  async function open(id, command, mode = placement(id)) {
     const entry = find(id);
     if (!entry?.enabled) throw new Error('This plugin is disabled.');
-    if (manager.open) manager.close();
+    if (manager.open && mode !== 'dock') manager.close();
     if (entry.native) return openCalendar();
-    if (active?.id === id && active.placement === placement(id)) {
+    if (active?.id === id) {
+      if (active.placement !== mode) {
+        active.placement = mode;
+        applyPlacement();
+        render();
+        if (mode !== 'dock') back.focus({ preventScroll: true });
+      }
       if (command) {
         if (active.ready) send(active, { sumi: 'command', command });
         else active.command = command;
@@ -126,14 +187,12 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     frame.title = entry.manifest.name;
     frame.setAttribute('sandbox', 'allow-scripts allow-forms');
     frame.referrerPolicy = 'no-referrer';
-    const target = { id, frame, placement: placement(id), command, session: crypto.randomUUID(), inflight: 0, calendars: new Set() };
+    const target = { id, frame, placement: mode, command, session: crypto.randomUUID(), inflight: 0, calendars: new Set() };
     active = target;
-    workspace.dataset.extension = target.placement;
-    view.hidden = false;
     view.setAttribute('aria-label', entry.manifest.name);
-    back.hidden = false;
     $('extension-frame').replaceChildren(frame);
-    back.focus({ preventScroll: true });
+    applyPlacement();
+    if (mode !== 'dock') back.focus({ preventScroll: true });
     render();
     if (native) {
       frame.src = location.protocol === 'tauri:' ? 'sumi-plugin://localhost/' + id
@@ -249,7 +308,12 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     finally { changing = false; }
   }
 
-  back.addEventListener('click', () => close(true));
+  back.addEventListener('click', () => showMail(true));
+  agendaDock.addEventListener('change', () => {
+    localStorage.setItem(agendaDockKey, agendaDock.checked ? '1' : '0');
+    syncAgendaDock();
+  });
+  wide.addEventListener('change', syncAgendaDock);
   $('extensions-close').addEventListener('click', () => { if (!changing) manager.close(); });
   manager.addEventListener('cancel', event => { if (changing) event.preventDefault(); });
   $('extension-import').addEventListener('change', event => {
@@ -279,9 +343,9 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
       if (input.dataset.extensionOp === 'pinned') setPreference(id, { pinned: input.checked });
       else if (input.dataset.extensionOp === 'placement') {
         setPreference(id, { placement: input.value });
-        if (active?.id === id) {
+        if (active?.id === id && active.placement !== 'dock') {
           active.placement = placement(id);
-          workspace.dataset.extension = active.placement;
+          applyPlacement();
         }
       } else if (input.dataset.extensionOp === 'enabled') {
         if (id === 'calendar') setPreference(id, { enabled: input.checked });
@@ -327,8 +391,12 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
   void refresh().catch(error => notify(errorMessage(error)));
 
   return {
-    showManager, open, close,
-    isOpen: () => Boolean(active),
+    showManager, open, close, showMail, toggleAgenda,
+    accountChanged() {
+      accountReady = true;
+      syncAgendaDock();
+    },
+    isOpen: () => Boolean(active && active.placement !== 'dock'),
     commands: () => records().filter(entry => entry.enabled).flatMap(({ manifest }) => [
       { title: 'Open ' + manifest.name, glyph: manifest.id === 'calendar' ? 'calendar' : 'extensions',
         action: 'extension-open', section: 'Plugins',
