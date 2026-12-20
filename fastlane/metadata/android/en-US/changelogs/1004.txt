@@ -1,0 +1,1 @@
+Fixes Agenda migration for existing installs upgrading from 0.1.2 and loads events and tasks from all connected calendar accounts in Agenda.
