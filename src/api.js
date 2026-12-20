@@ -55,6 +55,7 @@ async function preview(command, args) {
     ?? await fetch('./demo.json').then(response => response.json());
   const drafts = JSON.parse(localStorage.getItem(draftKey) || '{}');
   if (command === 'calendar_settings') return { server: '', username: 'hana@example.com', useMailPassword: false };
+  if (command === 'list_calendar_accounts') return [{ id: 'demo', server: '', username: 'hana@example.com', useMailPassword: false, google: false }];
   if (command === 'list_calendars') return [{ url: 'sample-calendar', name: 'Sample calendar', writable: true }];
   if (['calendar_events', 'save_calendar_event', 'delete_calendar_event'].includes(command)) {
     const key = 'sumi.preview.calendar.v1';

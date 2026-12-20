@@ -13,11 +13,17 @@
 <body>
   <header class="window-chrome" aria-label="Sumi window" data-tauri-drag-region>
     <div class="window-leading" data-tauri-drag-region>
-      <button class="icon-button reveal-sidebar" data-action="show-sidebar" data-icon="panel" title="Show sidebar" aria-label="Show sidebar" aria-controls="sidebar" aria-expanded="false"></button>
+      <button class="icon-button sidebar-toggle" data-action="navigation" data-icon="panel" title="Expand sidebar" aria-label="Expand sidebar" aria-controls="sidebar" aria-expanded="false"></button>
       <button class="icon-button title-agenda" type="button" id="title-agenda" data-action="agenda-shortcut" data-icon="calendar" title="Open Agenda" aria-label="Agenda" aria-controls="extension-view" aria-expanded="false"></button>
       <button class="icon-button extension-back" type="button" id="extension-back" data-icon="left" title="Back to mail" aria-label="Back to mail" hidden></button>
     </div>
-    <span class="window-caption" data-tauri-drag-region>Sumi</span>
+    <div class="window-center" data-tauri-drag-region>
+      <span class="window-caption" data-tauri-drag-region>Sumi</span>
+      <div class="chrome-switch" id="schedule-switch" role="tablist" aria-label="Schedule view">
+        <button type="button" role="tab" id="tab-agenda" data-action="switch-agenda" aria-selected="true">Agenda</button>
+        <button type="button" role="tab" id="tab-calendar" data-action="switch-calendar" aria-selected="false">Calendar</button>
+      </div>
+    </div>
     <div class="window-controls" aria-label="Window controls">
       <button type="button" class="window-button" data-window-action="minimize" data-icon="windowMinimize" aria-label="Minimize window" title="Minimize window" disabled></button>
       <button type="button" class="window-button" data-window-action="toggleMaximize" data-icon="windowMaximize" aria-label="Maximize window" title="Maximize window" disabled></button>
@@ -30,21 +36,12 @@
   </header>
   <div class="workspace" id="workspace" data-sidebar="collapsed">
     <aside class="sidebar" id="sidebar" aria-label="Mailboxes">
-      <div class="brand"><img src="assets/sumi.png" alt="" width="34" height="34"><span>sumi<span class="brand-period">.</span></span><button class="icon-button sidebar-toggle" data-action="navigation" data-icon="panel" aria-label="Expand sidebar" aria-controls="sidebar" aria-expanded="false" title="Expand sidebar"></button></div>
       <button class="primary compose-button" data-action="compose" aria-label="New message" title="New message"><span data-icon="compose"></span><span class="sidebar-text">New message</span></button>
       <nav id="folders" aria-label="Folders"></nav>
       <nav id="labels" aria-label="Labels"></nav>
       <div class="sidebar-bottom">
         <nav id="extension-nav" aria-label="Plugins"></nav>
-        <button class="nav-button" data-action="extensions" aria-label="Plugins" title="Plugins"><span data-icon="extensions"></span><span class="sidebar-text">Plugins</span></button>
-        <button class="nav-button" data-action="contacts" aria-label="Contacts" title="Contacts"><span data-icon="contacts"></span><span class="sidebar-text">Contacts</span></button>
-        <button class="nav-button" data-action="shortcuts" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><span data-icon="keyboard"></span><span class="sidebar-text">Keyboard shortcuts</span></button>
-        <button class="nav-button settings-button" data-action="settings" aria-label="Settings" title="Settings"><span data-icon="settings"></span><span class="sidebar-text">Settings</span></button>
-        <button class="profile" id="profile" data-action="settings" data-value="accounts" aria-label="Mailbox settings" title="Mailbox settings">
-          <span class="avatar profile-avatar" id="profile-avatar">H</span>
-          <span class="profile-details"><strong id="profile-name">Hana Mori</strong><small id="profile-email">Sample mailbox</small></span>
-          <span data-icon="chevrons"></span>
-        </button>
+        <button class="nav-button" data-action="settings" aria-label="Settings" title="Settings"><span data-icon="settings"></span><span class="sidebar-text">Settings</span></button>
       </div>
     </aside>
     <section class="list-pane" aria-labelledby="mailbox-title">
@@ -56,6 +53,8 @@
             <button class="icon-button sort" data-action="sort" data-icon="sort" aria-label="Show oldest first" title="Show oldest first"></button>
             <button type="button" class="icon-button" id="toggle-selection" data-action="toggle-selection" data-icon="selectMessages"
               aria-label="Select messages" title="Select messages" aria-pressed="false"></button>
+            <button type="button" class="icon-button list-compose" data-action="compose" data-icon="compose"
+              aria-label="New message" title="New message"></button>
           </div>
         </div>
         <div class="mailbox-tools">
@@ -112,15 +111,16 @@
         <label for="compose-to">To</label>
         <input id="compose-to" name="to" autocomplete="off" spellcheck="false" maxlength="8192" role="combobox"
           aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions-to" autofocus>
+        <button type="button" class="compose-cc-toggle" id="compose-cc-toggle" aria-expanded="false" aria-controls="compose-cc-row compose-bcc-row">Cc / Bcc</button>
         <div id="suggestions-to" class="recipient-options" role="listbox" aria-label="To suggestions" hidden></div>
       </div>
-      <div class="field-line recipient-line">
+      <div class="field-line recipient-line" id="compose-cc-row" hidden>
         <label for="compose-cc">Cc</label>
         <input id="compose-cc" name="cc" autocomplete="off" spellcheck="false" maxlength="8192" role="combobox"
           aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions-cc">
         <div id="suggestions-cc" class="recipient-options" role="listbox" aria-label="Cc suggestions" hidden></div>
       </div>
-      <div class="field-line recipient-line">
+      <div class="field-line recipient-line" id="compose-bcc-row" hidden>
         <label for="compose-bcc">Bcc</label>
         <input id="compose-bcc" name="bcc" autocomplete="off" spellcheck="false" maxlength="8192" role="combobox"
           aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions-bcc">
@@ -188,47 +188,59 @@
     </form>
   </dialog>
   <input type="file" id="contact-photo-file" accept="image/png,image/jpeg,image/webp" hidden>
-  <dialog id="calendar" aria-labelledby="calendar-title">
+  <dialog id="calendar" aria-label="Calendar">
     <div class="dialog-form">
-      <header class="dialog-header">
-        <h1 id="calendar-title">Calendar</h1>
-        <div class="calendar-controls">
-          <button type="button" class="icon-button" id="calendar-refresh" data-icon="refresh" aria-label="Refresh calendar" title="Refresh calendar"></button>
-          <button type="button" class="icon-button" id="calendar-settings" data-icon="settings" aria-label="Calendar connection" title="Calendar connection"></button>
-          <button type="button" class="icon-button" id="calendar-close" data-icon="close" aria-label="Close calendar"></button>
-        </div>
-      </header>
       <p class="form-status" id="calendar-status" role="status"></p>
       <form id="calendar-connection" hidden>
-        <p id="calendar-account"></p>
-        <label>Connection <select name="provider"><option value="basic">CalDAV server</option><option value="google">Google Calendar</option></select></label>
-        <div id="calendar-basic">
-          <label>CalDAV URL <input name="server" type="url" autocomplete="off" placeholder="https://calendar.example.com/dav/" maxlength="2048"></label>
-          <label>Username <input name="username" autocomplete="off" maxlength="500"></label>
-          <label>Calendar password <input name="password" type="password" autocomplete="new-password" maxlength="4096"></label>
-          <label class="calendar-check"><input name="useMailPassword" type="checkbox"> Use this mailbox’s saved password</label>
+        <div class="calendar-connection-head">
+          <p id="calendar-account"></p>
+          <button type="button" class="event-ghost-btn" id="calendar-back-view" hidden>Back to calendar</button>
         </div>
-        <div id="calendar-google" hidden>
-          <p>Use a Google Cloud OAuth Desktop client with the Calendar API enabled. Sumi opens Google sign-in in your browser.</p>
-          <label>Desktop client ID <input name="clientId" autocomplete="off" maxlength="250"></label>
-          <label>Desktop client secret <input name="clientSecret" type="password" autocomplete="new-password" maxlength="512"></label>
+        <div id="calendar-accounts" hidden></div>
+        <div class="calendar-accounts-bar" id="calendar-accounts-bar" hidden>
+          <button type="button" class="button" id="calendar-add-account"><span data-icon="plus"></span> Add calendar account</button>
         </div>
-        <div class="calendar-controls">
-          <button type="button" class="button" id="calendar-disconnect" hidden>Disconnect</button>
-          <button type="submit" class="primary">Connect calendar</button>
+        <div id="calendar-connection-fields">
+          <label>Connection <select name="provider"><option value="basic">CalDAV server</option><option value="google">Google Calendar</option></select></label>
+          <div id="calendar-basic">
+            <label>CalDAV URL <input name="server" type="url" autocomplete="off" placeholder="https://calendar.example.com/dav/" maxlength="2048"></label>
+            <label>Username <input name="username" autocomplete="off" maxlength="500"></label>
+            <label>Calendar password <input name="password" type="password" autocomplete="new-password" maxlength="4096"></label>
+            <label class="calendar-check"><input name="useMailPassword" type="checkbox"> Use this mailbox’s saved password</label>
+          </div>
+          <div id="calendar-google" hidden>
+            <p>Use a Google Cloud OAuth Desktop client with the Calendar API enabled. Sumi opens Google sign-in in your browser.</p>
+            <label>Google email <input name="googleEmail" type="email" autocomplete="off" maxlength="320"></label>
+            <label>Desktop client ID <input name="clientId" autocomplete="off" maxlength="250"></label>
+            <label>Desktop client secret <input name="clientSecret" type="password" autocomplete="new-password" maxlength="512"></label>
+          </div>
+          <div class="calendar-controls">
+            <button type="button" class="button" id="calendar-disconnect" hidden>Disconnect</button>
+            <button type="submit" class="primary" id="calendar-connect-submit">Connect calendar</button>
+          </div>
         </div>
       </form>
       <section id="calendar-view" hidden>
         <div class="calendar-toolbar">
-          <div class="calendar-controls">
-            <button type="button" class="icon-button" id="calendar-prev" data-icon="left" aria-label="Previous month"></button>
+          <div class="calendar-controls calendar-nav">
+            <button type="button" class="icon-button" id="calendar-prev" data-icon="left" aria-label="Previous month" title="Previous month"></button>
             <h2 id="calendar-month"></h2>
-            <button type="button" class="icon-button" id="calendar-next" data-icon="right" aria-label="Next month"></button>
-            <button type="button" class="button" id="calendar-today">Today</button>
+            <button type="button" class="icon-button" id="calendar-next" data-icon="right" aria-label="Next month" title="Next month"></button>
+            <button type="button" class="calendar-today-btn" id="calendar-today" hidden>Today</button>
           </div>
           <div class="calendar-controls">
-            <select id="calendar-collection" aria-label="Calendar"></select>
-            <button type="button" class="primary" id="calendar-new"><span data-icon="plus"></span> New event</button>
+            <button type="button" class="icon-button" id="calendar-picker-trigger" popovertarget="calendar-picker" data-icon="calendar" aria-label="Choose calendars" title="Calendars"></button>
+            <button type="button" class="icon-button" id="calendar-new" data-icon="plus" aria-label="New event" title="New event"></button>
+            <button type="button" class="icon-button" id="calendar-refresh" data-icon="refresh" aria-label="Refresh calendar" title="Refresh calendar"></button>
+            <button type="button" class="icon-button" id="calendar-settings" data-icon="settings" aria-label="Calendar connection" title="Calendar connection"></button>
+          </div>
+        </div>
+        <div id="calendar-picker" class="calendar-picker" popover aria-label="Calendars">
+          <div class="calendar-picker-list" id="calendar-picker-list"></div>
+          <p class="calendar-picker-heading">Holidays</p>
+          <div class="calendar-picker-list" id="calendar-holiday-list"></div>
+          <div class="calendar-picker-footer" id="calendar-picker-footer">
+            <button type="button" class="calendar-picker-action" id="calendar-picker-add"><span data-icon="plus"></span>Add calendar account</button>
           </div>
         </div>
         <div class="calendar-week" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
@@ -240,19 +252,54 @@
       </section>
     </div>
   </dialog>
+  <div id="calendar-menu" class="message-menu" popover role="menu" aria-label="Calendar actions"></div>
   <dialog id="calendar-event" aria-labelledby="calendar-event-title">
-    <form class="dialog-form" id="calendar-event-form">
-      <header class="dialog-header"><h1 id="calendar-event-title">New event</h1><button type="button" class="icon-button" id="calendar-event-close" data-icon="close" aria-label="Close event"></button></header>
+    <form class="dialog-form event-modal" id="calendar-event-form">
+      <header class="event-modal-head">
+        <span class="visually-hidden" id="calendar-event-title">New event</span>
+        <input class="event-title-input" name="title" placeholder="Event title" aria-label="Title" maxlength="200" required autofocus>
+        <button type="button" class="icon-button" id="calendar-event-close" data-icon="close" aria-label="Close event"></button>
+      </header>
       <div class="event-fields">
-        <label>Title <input name="title" maxlength="200" required autofocus></label>
-        <label class="calendar-check"><input type="checkbox" name="allDay"> All day</label>
-        <div class="event-times"><label>Starts <input name="start" type="datetime-local" required></label><label>Ends <input name="end" type="datetime-local" required></label></div>
-        <label>Repeat <select name="repeat"><option value="">Keep existing rule</option><option value="none">Does not repeat</option><option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option><option value="YEARLY">Yearly</option></select></label>
-        <label>Location <input name="location" maxlength="400"></label>
-        <label>Notes <textarea name="description" rows="3" maxlength="4000"></textarea></label>
+        <div class="event-schedule">
+          <div class="event-schedule-row">
+            <span class="event-row-label">Starts</span>
+            <div class="event-datetime">
+              <button type="button" class="picker-pill" id="event-start-date" data-date-target="start" aria-haspopup="dialog"></button>
+              <button type="button" class="picker-pill" id="event-start-time" data-time-target="start" aria-haspopup="listbox"></button>
+            </div>
+          </div>
+          <div class="event-schedule-row">
+            <span class="event-row-label">Ends</span>
+            <div class="event-datetime">
+              <button type="button" class="picker-pill" id="event-end-date" data-date-target="end" aria-haspopup="dialog"></button>
+              <button type="button" class="picker-pill" id="event-end-time" data-time-target="end" aria-haspopup="listbox"></button>
+            </div>
+          </div>
+          <label class="calendar-check event-allday"><input type="checkbox" name="allDay"><span>All day</span></label>
+        </div>
+        <div class="event-meta">
+          <label class="event-meta-row"><span>Repeat</span><select name="repeat"><option value="">Keep existing rule</option><option value="none">Does not repeat</option><option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option><option value="YEARLY">Yearly</option></select></label>
+          <label class="event-meta-row"><span>Location</span><input name="location" placeholder="Add location" maxlength="400"></label>
+          <label class="event-meta-row event-notes-row"><span>Notes</span><textarea name="description" placeholder="Add notes…" rows="3" maxlength="4000"></textarea></label>
+        </div>
         <p id="calendar-event-status" role="status"></p>
       </div>
-      <footer class="dialog-footer"><button type="button" class="button" id="calendar-edit-series" hidden>Edit series</button><button type="button" class="button" id="calendar-event-delete" hidden>Delete event</button><button type="submit" class="primary">Save event</button></footer>
+      <footer class="dialog-footer event-modal-footer">
+        <button type="button" class="event-ghost-btn" id="calendar-edit-series" hidden>Edit series</button>
+        <button type="button" class="event-ghost-btn event-delete-btn" id="calendar-event-delete" hidden>Delete</button>
+        <button type="submit" class="primary">Save</button>
+      </footer>
+      <div id="event-date-picker" class="event-picker event-date-picker" popover role="dialog" aria-label="Choose date">
+        <div class="event-date-head">
+          <button type="button" class="icon-button" id="event-date-prev" data-icon="left" aria-label="Previous month"></button>
+          <strong id="event-date-month"></strong>
+          <button type="button" class="icon-button" id="event-date-next" data-icon="right" aria-label="Next month"></button>
+        </div>
+        <div class="event-date-week" aria-hidden="true"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
+        <div id="event-date-grid" class="event-date-grid"></div>
+      </div>
+      <div id="event-time-picker" class="event-picker event-time-picker" popover role="listbox" aria-label="Choose time"></div>
     </form>
   </dialog>
   <dialog id="contacts" aria-labelledby="contacts-title">
@@ -358,7 +405,7 @@
             <h2>Appearance</h2>
             <div class="appearance"><label for="theme">Theme</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option><option value="indigo">Indigo</option><option value="moss">Moss</option><option value="plum">Plum</option></select></div>
             <div class="appearance"><label for="density">Density</label><select id="density"><option value="roomy">Roomy</option><option value="balanced">Balanced</option><option value="compact">Compact</option></select></div>
-            <div class="appearance"><label for="sidebar-mode">Sidebar</label><select id="sidebar-mode"><option value="expanded">Expanded</option><option value="collapsed">Icons only</option><option value="hidden">Hidden</option></select></div>
+            <div class="appearance"><label for="sidebar-mode">Sidebar</label><select id="sidebar-mode"><option value="expanded">Expanded</option><option value="collapsed">Icons only</option></select></div>
             <div class="appearance">
               <label for="agenda-dock">Always show Agenda on wide windows</label>
               <input id="agenda-dock" type="checkbox" aria-describedby="agenda-dock-help">

@@ -1,6 +1,8 @@
 import { createAgendaDockResize } from './agenda-dock-resize.js';
 import { agendaWindow, groupAgendaWeek } from './agenda-week.js';
-import { icalUTC } from './calendar-dates.js';
+import { dayKey, icalUTC } from './calendar-dates.js';
+import { holidaysInRange } from './holidays.js';
+import { readAgendaCache, writeAgendaCache } from './schedule-cache.js';
 import { call, native } from './api.js';
 import { icon } from './icons.js';
 import { $, escape } from './render.js';
@@ -14,7 +16,7 @@ const builtinCalendar = {
   native: true,
 };
 
-export function createPlugins({ account, openCalendar, openLauncher, confirm, notify, errorMessage }) {
+export function createPlugins({ account, openCalendar, openLauncher, confirm, notify, errorMessage, onStateChange }) {
   const manager = $('extensions');
   const view = $('extension-view');
   const back = $('extension-back');
@@ -113,6 +115,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
     agendaButton.setAttribute('aria-expanded', String(agendaVisible));
     agendaButton.title = !agendaVisible ? 'Open Agenda'
       : active.placement === 'dock' ? 'Expand Agenda' : 'Back to mail';
+    onStateChange?.();
   }
 
   function close() {
@@ -219,22 +222,38 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
   }
 
   async function request(target, method, value) {
-    if (method === 'agenda.week' || method === 'agenda.changeTask') {
+    if (method === 'agenda.week' || method === 'agenda.weekCached' || method === 'agenda.changeTask') {
       if (target.id !== 'agenda' || !find(target.id)?.bundledAgenda) {
         throw new Error('Calendar and task access is available to the bundled Agenda.');
       }
       const current = account();
+      if (method === 'agenda.weekCached') {
+        const { start } = agendaWindow();
+        return current ? readAgendaCache(current, dayKey(start)) : null;
+      }
       if (method === 'agenda.week') {
         const { start, end } = agendaWindow();
         const result = current && current !== 'demo'
           ? await call('workspace_agenda_week', { account: current, start: icalUTC(start), end: icalUTC(end) })
           : null;
-        return {
-          ...groupAgendaWeek(result ?? {}, start),
-          connected: result != null,
+        let holidayIds = [];
+        try {
+          const saved = JSON.parse(localStorage.getItem('sumi.calendar.holidays') || '[]');
+          if (Array.isArray(saved)) holidayIds = saved;
+        } catch { holidayIds = []; }
+        const holidayEvents = holidayIds.flatMap(id => holidaysInRange(id, start, end));
+        const combined = {
+          ...(result ?? {}),
+          events: [...(result?.events ?? []), ...holidayEvents],
+        };
+        const payload = {
+          ...groupAgendaWeek(combined, start),
+          connected: result != null || holidayEvents.length > 0,
           lists: result?.lists ?? [],
           skipped: (result?.skipped ?? 0) + (result?.skippedEvents ?? 0),
         };
+        if (current) writeAgendaCache(current, payload);
+        return payload;
       }
       if (!current || current === 'demo') throw new Error('Connect a CalDAV task list before editing tasks.');
       if (typeof value?.calendar !== 'string' || value.calendar.length > 4096 || typeof value.change !== 'object') {
@@ -400,6 +419,7 @@ export function createPlugins({ account, openCalendar, openLauncher, confirm, no
       syncAgendaDock();
     },
     isOpen: () => Boolean(active && active.placement !== 'dock'),
+    isAgendaOpen: () => Boolean(active?.id === 'agenda' && active.placement !== 'dock'),
     commands: () => records().filter(entry => entry.enabled).flatMap(({ manifest }) => [
       { title: 'Open ' + manifest.name, glyph: manifest.id === 'calendar' ? 'calendar' : 'extensions',
         action: 'extension-open', section: 'Plugins',

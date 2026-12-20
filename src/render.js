@@ -37,14 +37,11 @@ function labelDot(label) {
 
 export function renderNavigation(state) {
   const count = state.messages.filter(message => message.folder === 'inbox' && message.unread).length;
-  $('folders').innerHTML = '<p class="nav-heading">Mailboxes</p>' + folders.map(([key, title, glyph]) =>
+  $('folders').innerHTML = folders.map(([key, title, glyph]) =>
     `<button class="nav-button" data-action="folder" data-value="${key}" aria-label="${title}" title="${title}" ${key === state.folder ? 'aria-current="page"' : ''}>${icon(glyph)}<span class="sidebar-text">${title}</span>${key === 'inbox' && count ? `<span class="nav-count" title="${count} unread">${count}</span>` : ''}</button>`).join('');
   $('labels').hidden = state.account.id !== 'demo';
-  $('labels').innerHTML = '<p class="nav-heading">Labels</p>' + labels.map(label =>
+  $('labels').innerHTML = labels.map(label =>
     `<button class="nav-button" data-action="folder" data-value="${label}" aria-label="${label}" title="${label}" ${label === state.folder ? 'aria-current="page"' : ''}>${labelDot(label)}<span class="sidebar-text">${label}</span></button>`).join('');
-  $('profile-name').textContent = state.account.name;
-  $('profile-email').textContent = state.account.id === 'demo' ? 'Sample mailbox' : state.account.email;
-  $('profile-avatar').textContent = initials(state.account.name).slice(0, 2);
 }
 
 export function empty(title, detail, glyph = 'inbox') {

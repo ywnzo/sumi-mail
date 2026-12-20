@@ -6,12 +6,17 @@
   --surface: #f7f3eb;
 }
 *, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
-html { overflow: hidden; }
+html, body { margin: 0; padding: 0; min-width: 0 !important; max-width: 100% !important; }
+html { overflow-x: auto; overflow-y: hidden; }
 html.long-message { overflow: auto; }
-body { color: var(--ink); background: var(--surface); font: 14px/1.6 system-ui, sans-serif; overflow-wrap: anywhere; }
+body { color: var(--ink); background: var(--surface); font: 14px/1.6 system-ui, sans-serif; overflow-wrap: break-word; }
 #email-content { display: flow-root; padding: clamp(8px, 2vw, 18px); }
-#email-content :is(div, table, td, img, pre) { max-width: 100% !important; min-width: 0 !important; }
+#email-content :is(div, table, td, th, img, pre, section, article, center) { max-width: 100% !important; min-width: 0 !important; }
+:root[data-message-width="full"],
+:root[data-message-width="full"] body { width: auto !important; max-width: 100% !important; }
+:root[data-message-width="full"] #email-content table[data-mailo-full-width] { width: 100% !important; max-width: 100% !important; }
+:root[data-message-width="full"] #email-content :not(table)[data-mailo-full-width] { width: auto !important; max-width: 100% !important; }
+:root[data-message-width="full"] #email-content [data-mailo-full-max-width] { max-width: 100% !important; }
 #email-content img { height: auto !important; vertical-align: middle; }
 #email-content img:not([src]) { display: none; }
 #email-content [hidden] { display: none !important; }

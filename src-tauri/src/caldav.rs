@@ -29,6 +29,14 @@ pub struct Settings {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarConnection {
+    pub id: String,
+    #[serde(flatten)]
+    pub settings: Settings,
+}
+
+#[derive(Clone, Serialize)]
 pub struct Calendar {
     url: String,
     name: String,
@@ -135,6 +143,50 @@ pub fn settings(db: &Connection, account: &str) -> Result<Option<Settings>> {
         serde_json::from_str(&value).map_err(|_| "Calendar settings couldn’t be read.".into())
     })
     .transpose()
+}
+
+pub fn connections(db: &Connection, account: &str) -> Result<Vec<CalendarConnection>> {
+    let prefix = format!("{account}::cal::%");
+    let mut stmt = db
+        .prepare(
+            "SELECT account, json FROM calendar_connections \
+             WHERE account=?1 OR account LIKE ?2 \
+             ORDER BY CASE WHEN account=?1 THEN 0 ELSE 1 END, account ASC",
+        )
+        .map_err(db_error)?;
+    let rows = stmt
+        .query_map(params![account, prefix], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(db_error)?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (id, json) = row.map_err(db_error)?;
+        if let Ok(settings) = serde_json::from_str::<Settings>(&json) {
+            items.push(CalendarConnection { id, settings });
+        }
+    }
+    Ok(items)
+}
+
+fn resolve_connection_id(
+    db: &Connection,
+    account_id: &str,
+    requested: Option<&str>,
+) -> Result<String> {
+    let prefix = format!("{account_id}::cal::");
+    match requested {
+        None => Ok(account_id.to_owned()),
+        Some("new") => {
+            if settings(db, account_id)?.is_none() {
+                Ok(account_id.to_owned())
+            } else {
+                Ok(format!("{prefix}{}", uuid::Uuid::new_v4().simple()))
+            }
+        }
+        Some(id) if id == account_id || id.starts_with(&prefix) => Ok(id.to_owned()),
+        Some(_) => Err("Invalid calendar connection identifier.".into()),
+    }
 }
 
 fn validate_url(url: &Url) -> bool {
@@ -1270,9 +1322,11 @@ fn fold_calendar_lines(lines: &[String]) -> String {
 pub fn connect(
     db: &Connection,
     account: &Account,
+    connection_id: Option<&str>,
     mut settings: Settings,
     secret: String,
 ) -> Result<Vec<Calendar>> {
+    let storage_id = resolve_connection_id(db, &account.id, connection_id)?;
     settings.google = false;
     settings.server = settings.server.trim().to_owned();
     settings.username = settings.username.trim().to_owned();
@@ -1289,12 +1343,12 @@ pub fn connect(
     {
         return Err("Enter a valid calendar address, username, and password.".into());
     }
-    let entry = local_key(&account.id)?;
+    let entry = local_key(&storage_id)?;
     let password = if settings.use_mail_password {
         crate::remote::unlock(&account.id)?
     } else if !secret.is_empty() {
         secret.clone()
-    } else if self::settings(db, &account.id)?.is_some_and(|old| {
+    } else if self::settings(db, &storage_id)?.is_some_and(|old| {
         !old.google
             && !old.use_mail_password
             && old.server == settings.server
@@ -1313,7 +1367,7 @@ pub fn connect(
             .map_err(|_| "Couldn’t save the calendar password in the system keychain.")?;
     }
     db.execute("INSERT INTO calendar_connections VALUES (?1, ?2) ON CONFLICT(account) DO UPDATE SET json=excluded.json",
-        params![account.id, crate::store::encode(&settings)]).map_err(db_error)?;
+        params![storage_id, crate::store::encode(&settings)]).map_err(db_error)?;
     if settings.use_mail_password {
         let _ = entry.delete_credential();
     }
@@ -1351,7 +1405,8 @@ pub fn client(db: &Connection, account: &str) -> Result<DavClient> {
             serde_json::from_str(&saved).map_err(|_| "Reconnect your Google calendar.")?;
         google_token(&credentials, None)?.access_token
     } else if settings.use_mail_password {
-        crate::remote::unlock(account)?
+        let mail_account = account.split("::cal::").next().unwrap_or(account);
+        crate::remote::unlock(mail_account)?
     } else {
         local_key(account)?
             .get_password()
@@ -1425,9 +1480,17 @@ fn google_token(
 pub fn connect_google(
     db: &Connection,
     account: &Account,
+    connection_id: Option<&str>,
+    email: Option<&str>,
     client_id: String,
     client_secret: String,
 ) -> Result<Vec<Calendar>> {
+    let storage_id = resolve_connection_id(db, &account.id, connection_id)?;
+    let target_email = email
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&account.email)
+        .to_owned();
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use sha2::{Digest, Sha256};
     use std::{
@@ -1548,20 +1611,20 @@ pub fn connect_google(
     }
     credentials.refresh_token = token.refresh_token;
     let encoded =
-        percent_encoding::utf8_percent_encode(&account.email, percent_encoding::NON_ALPHANUMERIC);
+        percent_encoding::utf8_percent_encode(&target_email, percent_encoding::NON_ALPHANUMERIC);
     let settings = Settings {
         server: format!("https://apidata.googleusercontent.com/caldav/v2/{encoded}/user"),
-        username: account.email.clone(),
+        username: target_email,
         use_mail_password: false,
         google: true,
     };
     let calendars = DavClient::new(&settings, token.access_token)?.calendars()?;
     crate::store::get_account(db, &account.id)?;
-    local_key(&account.id)?
+    local_key(&storage_id)?
         .set_password(&crate::store::encode(&credentials))
         .map_err(|_| "Couldn’t store Google calendar credentials.")?;
     db.execute("INSERT INTO calendar_connections VALUES (?1, ?2) ON CONFLICT(account) DO UPDATE SET json=excluded.json",
-        params![account.id, crate::store::encode(&settings)]).map_err(db_error)?;
+        params![storage_id, crate::store::encode(&settings)]).map_err(db_error)?;
     Ok(calendars)
 }
 

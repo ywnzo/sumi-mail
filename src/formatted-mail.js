@@ -1,5 +1,5 @@
 import { call, native } from './api.js';
-import { hideOrphanedEmailMetadata, prepareEmailStyle, takeInlineStyles } from './email-style.js';
+import { applyEmailWidth, fitEmailZoom, hideOrphanedEmailMetadata, prepareEmailStyle, takeInlineStyles } from './email-style.js';
 import { needsPlainProjection, visibleEmailText } from './mail-text.js';
 import { $ } from './render.js';
 
@@ -10,16 +10,26 @@ const frameSource = `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <link rel="stylesheet" href="${frameStyle}"><title>Formatted email</title>
   </head><body><main id="email-content"></main></body></html>`;
 
+export function normalizeMailHref(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  const candidate = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  return /^https?:\/\//i.test(candidate) ? candidate : '';
+}
+
 export function openMailLink(href, event, onError) {
   if (!event.isTrusted) return;
-  if (native) void call('open_email_link', { url: href }).catch(onError);
-  else window.open(href, '_blank', 'noopener,noreferrer');
+  const target = normalizeMailHref(href);
+  if (!target) return;
+  if (native) void call('open_email_link', { url: target }).catch(onError);
+  else window.open(target, '_blank', 'noopener,noreferrer');
 }
 
 export function createFormattedReader({ shortcut, onError }) {
   let selected;
   let formatted;
   let mode = 'html';
+  let width = 'centered';
   let frame;
   let resize;
   let plainShown = true;
@@ -30,6 +40,14 @@ export function createFormattedReader({ shortcut, onError }) {
   function setTheme(theme) {
     const root = frame?.contentDocument?.documentElement;
     if (root) root.dataset.theme = theme;
+  }
+
+  function setWidth(next) {
+    width = next === 'full' ? 'full' : 'centered';
+    const doc = frame?.contentDocument;
+    if (!doc) return;
+    applyEmailWidth(doc, width);
+    fitEmailZoom(doc);
   }
 
   function showPlain() {
@@ -65,22 +83,46 @@ export function createFormattedReader({ shortcut, onError }) {
     if (!source || !plain) return;
     const content = visibleEmailText(source, document);
     if (!content.textContent.trim()) return;
-    prepareLinks(content);
+    prepareLinks(content, true);
     plain.classList.add('letter-plain-projected');
     plain.replaceChildren(content);
   }
 
-  function prepareLinks(fragment) {
+  function prepareLinks(fragment, attachDirect = false) {
     for (const link of fragment.querySelectorAll('a[href]')) {
-      const href = link.getAttribute('href');
+      const href = normalizeMailHref(link.getAttribute('href'));
       link.removeAttribute('href');
-      if (!/^https?:\/\//i.test(href)) continue;
+      if (!href) continue;
       link.tabIndex = 0;
       link.setAttribute('role', 'link');
       link.title = href;
-      link.addEventListener('click', event => openMailLink(href, event, onError));
-      link.addEventListener('keydown', event => { if (event.key === 'Enter') openMailLink(href, event, onError); });
+      link.dataset.mailoHref = href;
+      if (attachDirect) {
+        const activate = event => {
+          event.preventDefault();
+          event.stopPropagation();
+          openMailLink(href, event, onError);
+        };
+        link.addEventListener('click', activate);
+        link.addEventListener('auxclick', event => { if (event.button === 1) activate(event); });
+        link.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') activate(event); });
+      }
     }
+  }
+
+  function bindDelegatedLinks(root) {
+    const handle = event => {
+      if (event.type === 'auxclick' && event.button !== 1) return;
+      if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+      const link = event.target?.closest?.('a[data-mailo-href]');
+      if (!link) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openMailLink(link.dataset.mailoHref, event, onError);
+    };
+    root.addEventListener('click', handle);
+    root.addEventListener('auxclick', handle);
+    root.addEventListener('keydown', handle);
   }
 
   function prepareImages(fragment) {
@@ -170,7 +212,14 @@ export function createFormattedReader({ shortcut, onError }) {
         try {
           const data = await call('load_email_image', { id: message.id, index: Number(index) });
           if (candidate !== frame || !/^data:image\/(?:png|jpeg|gif|webp);base64,/.test(data)) continue;
-          for (const image of remote) if (image.dataset.mailoRemote === index) image.src = data;
+          for (const image of remote) {
+            if (image.dataset.mailoRemote === index) {
+              image.addEventListener('load', () => {
+                if (candidate === frame) fitEmailZoom(candidate.contentDocument);
+              }, { once: true });
+              image.src = data;
+            }
+          }
           loaded++;
         } catch {
           // A failed image leaves the other images and the message readable.
@@ -201,8 +250,8 @@ export function createFormattedReader({ shortcut, onError }) {
     const candidate = document.createElement('iframe');
     candidate.title = 'Formatted email body';
     candidate.referrerPolicy = 'no-referrer';
-    // The same-origin shell is scriptless; email HTML is sanitized separately.
-    candidate.setAttribute('sandbox', 'allow-same-origin');
+    // CSP default-src 'none' blocks any framed script; allow-scripts lets WebKitGTK dispatch parent-bound DOM listeners.
+    candidate.setAttribute('sandbox', 'allow-same-origin allow-scripts');
     candidate.height = '1';
     candidate.srcdoc = frameSource;
     frame = candidate;
@@ -227,9 +276,11 @@ export function createFormattedReader({ shortcut, onError }) {
       prepareImages(template.content);
       const inlineStyles = takeInlineStyles(template.content);
       body.replaceChildren(template.content);
+      bindDelegatedLinks(body);
       prepareEmailStyle(doc, inlineStyles, formatted);
       doc.addEventListener('keydown', shortcut);
       setTheme(document.documentElement.dataset.theme);
+      applyEmailWidth(doc, width);
       candidate.dataset.ready = 'true';
       if (!plainShown) showFrame();
       else {
@@ -237,9 +288,20 @@ export function createFormattedReader({ shortcut, onError }) {
         updateBodyVisibility();
       }
       const maxHeight = 65_000;
+      let lastClientWidth = 0;
+      let lastScrollWidth = 0;
       function fit(actualHeight) {
         if (frame !== candidate || !actualHeight) return;
-        const height = Math.ceil(actualHeight) + 1;
+        const clientWidth = doc.documentElement.clientWidth;
+        const scrollWidth = doc.documentElement.scrollWidth;
+        if (clientWidth > 0 && (clientWidth !== lastClientWidth || (scrollWidth > clientWidth + 1 && scrollWidth !== lastScrollWidth))) {
+          lastClientWidth = clientWidth;
+          fitEmailZoom(doc);
+          lastScrollWidth = doc.documentElement.scrollWidth;
+          actualHeight = doc.body.getBoundingClientRect().height;
+        }
+        const scrollbar = doc.documentElement.scrollWidth > doc.documentElement.clientWidth ? 16 : 0;
+        const height = Math.ceil(actualHeight) + 1 + scrollbar;
         const frameHeight = String(Math.min(maxHeight, height));
         if (frameHeight !== candidate.height) candidate.height = frameHeight;
         doc.documentElement.classList.toggle('long-message', height > maxHeight);
@@ -331,7 +393,7 @@ export function createFormattedReader({ shortcut, onError }) {
     else showPlain();
   }
   return {
-    select, toggle, toggleOriginal, setMode, setTheme, loadImages, canLoadImages, senderImageAction, changeImagePreference,
+    select, toggle, toggleOriginal, setMode, setTheme, setWidth, loadImages, canLoadImages, senderImageAction, changeImagePreference,
     isAvailable: () => Boolean(formatted),
     isPlain: () => plainShown,
   };

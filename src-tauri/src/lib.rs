@@ -315,16 +315,27 @@ async fn calendar_settings(
 }
 
 #[tauri::command]
+async fn list_calendar_accounts(
+    state: State<'_, Mailbox>,
+    account: String,
+) -> Result<Vec<caldav::CalendarConnection>> {
+    state
+        .dispatch(false, move |db| caldav::connections(db, &account))
+        .await
+}
+
+#[tauri::command]
 async fn connect_calendar(
     state: State<'_, Mailbox>,
     account: String,
+    connection_id: Option<String>,
     settings: caldav::Settings,
     password: String,
 ) -> Result<Vec<caldav::Calendar>> {
     state
         .dispatch(false, move |db| {
             let account = store::get_account(db, &account)?;
-            caldav::connect(db, &account, settings, password)
+            caldav::connect(db, &account, connection_id.as_deref(), settings, password)
         })
         .await
 }
@@ -334,13 +345,22 @@ async fn connect_calendar(
 async fn connect_google_calendar(
     state: State<'_, Mailbox>,
     account: String,
+    connection_id: Option<String>,
+    email: Option<String>,
     client_id: String,
     client_secret: String,
 ) -> Result<Vec<caldav::Calendar>> {
     state
         .dispatch(false, move |db| {
             let account = store::get_account(db, &account)?;
-            caldav::connect_google(db, &account, client_id, client_secret)
+            caldav::connect_google(
+                db,
+                &account,
+                connection_id.as_deref(),
+                email.as_deref(),
+                client_id,
+                client_secret,
+            )
         })
         .await
 }
@@ -620,11 +640,42 @@ async fn load_email_image(state: State<'_, Mailbox>, id: String, index: usize) -
 
 #[tauri::command]
 async fn open_email_link(app: tauri::AppHandle, url: String) -> Result<()> {
-    use tauri_plugin_opener::OpenerExt;
     let url = mail_html::web_url(&url).ok_or("This message link isn’t a valid web address.")?;
-    app.opener()
-        .open_url(url.as_str(), None::<&str>)
-        .map_err(|_| "Couldn’t open the link in your browser.".into())
+    let target = url.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        {
+            use std::process::{Command, Stdio};
+            if let Ok(status) = Command::new("gio")
+                .args(["open", target.as_str()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
+                if status.success() {
+                    return Ok(());
+                }
+            }
+            if Command::new("xdg-open")
+                .arg(target.as_str())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        use tauri_plugin_opener::OpenerExt;
+        app.opener().open_url(target.as_str(), None::<&str>).map_err(|err| {
+            eprintln!("open_email_link failed for {target}: {err}");
+            "Couldn’t open the link in your browser.".into()
+        })
+    })
+    .await
+    .map_err(|_| "Couldn’t open the link in your browser.")?
 }
 
 #[tauri::command]
@@ -1586,6 +1637,7 @@ pub fn run() {
             quit_sumi,
             list_accounts,
             calendar_settings,
+            list_calendar_accounts,
             connect_calendar,
             connect_google_calendar,
             disconnect_calendar,

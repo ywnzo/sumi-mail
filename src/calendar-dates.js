@@ -68,3 +68,18 @@ export function eventSpan(event) {
     : event.allDay ? addDays(start, 1) : new Date(+start + 60_000);
   return { start, end };
 }
+
+export function shiftEventToDay(event, targetDayKey) {
+  if (!event?.span?.start || !targetDayKey) return null;
+  const originDay = dayDate(dayKey(event.span.start));
+  const targetDay = dayDate(targetDayKey);
+  const delta = Math.round((targetDay - originDay) / 86_400_000);
+  if (!delta) return null;
+  return {
+    ...event,
+    span: {
+      start: addDays(event.span.start, delta),
+      end: addDays(event.span.end, delta),
+    },
+  };
+}

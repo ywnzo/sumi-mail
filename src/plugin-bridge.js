@@ -51,6 +51,7 @@
     value: Object.freeze({
       ready,
       agendaWeek: () => request('agenda.week', null, 90_000),
+      agendaWeekCached: () => request('agenda.weekCached', null, 5_000),
       changeAgendaTask: (calendar, change) => request('agenda.changeTask', { calendar, change }),
       getState: () => request('storage.get'),
       setState: value => request('storage.set', value),

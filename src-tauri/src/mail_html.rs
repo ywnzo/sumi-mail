@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use tauri::Url;
 
-pub const CACHE_VERSION: u8 = 3;
+pub const CACHE_VERSION: u8 = 4;
 pub const MAX_HTML_BYTES: usize = 1024 * 1024;
 const MAX_RENDERED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_STYLE_BYTES: usize = 64 * 1024;
@@ -269,9 +269,19 @@ fn cleaner(cids: HashMap<String, String>, remote_images: Vec<String>) -> Builder
 }
 
 pub fn web_url(value: &str) -> Option<Url> {
-    let url = Url::parse(value).ok()?;
-    (value.len() <= 4096
-        && matches!(url.scheme(), "https" | "http")
+    let compact: String = value.trim().chars().filter(|ch| !matches!(ch, '\r' | '\n' | '\t')).collect();
+    if compact.is_empty() || compact.len() > 16_384 {
+        return None;
+    }
+    let normalized = if let Some(rest) = compact.strip_prefix("//") {
+        Cow::Owned(format!("https://{rest}"))
+    } else if compact.len() >= 4 && compact[..4].eq_ignore_ascii_case("www.") {
+        Cow::Owned(format!("https://{compact}"))
+    } else {
+        Cow::Borrowed(compact.as_str())
+    };
+    let url = Url::parse(&normalized).ok()?;
+    (matches!(url.scheme(), "https" | "http")
         && url.has_host()
         && url.username().is_empty()
         && url.password().is_none())
@@ -315,6 +325,11 @@ fn render(raw: &str, cids: HashMap<String, String>) -> Option<FormattedMail> {
     let document = Document::from(raw);
     document.select("title, .preheader_nonvisible").remove();
     let body = document.select_single("body");
+    for link in &document.select("body a[href]") {
+        if let Some(url) = link.attr("href").and_then(|href| web_url(&href)) {
+            link.set_attr("href", url.as_str());
+        }
+    }
     let mut remote_images = Vec::new();
     for image in &document.select("body img[src]") {
         if let Some(url) = image.attr("src").and_then(|src| remote_url(&src)) {
@@ -455,5 +470,20 @@ mod tests {
         ] {
             assert!(!rendered.html.contains(value), "{value} survived cleaning");
         }
+    }
+
+    #[test]
+    fn web_url_accepts_trimmed_protocol_relative_and_long_tracking_links() {
+        assert_eq!(
+            web_url("  https://example.com/path?a=1&b=2  ").unwrap().as_str(),
+            "https://example.com/path?a=1&b=2"
+        );
+        assert_eq!(
+            web_url("//example.com/track").unwrap().as_str(),
+            "https://example.com/track"
+        );
+        let long_tracking = format!("https://example.com/r?token={}", "a".repeat(5000));
+        assert!(web_url(&long_tracking).is_some());
+        assert!(web_url("javascript:alert(1)").is_none());
     }
 }

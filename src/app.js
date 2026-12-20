@@ -39,7 +39,7 @@ let currentDraft;
 let composeBusy = false;
 initRecipientSuggestions(composeForm, () => currentDraft?.account);
 const contactBook = createContactBook({ confirm: confirmAction, errorMessage });
-const calendar = createCalendar({ confirm: confirmAction, errorMessage });
+const calendar = createCalendar({ confirm: confirmAction, errorMessage, onStateChange: () => syncScheduleChrome() });
 const linuxUpdater = native && !android && linuxUpdaterPlatform(navigator.userAgent);
 if (!linuxUpdater) {
   $('settings-tab-updates').remove();
@@ -318,6 +318,8 @@ function render() {
   const syncing = state.syncing.has(state.account.id);
   syncButton.disabled = !state.account.id || syncing;
   syncButton.setAttribute('aria-busy', String(syncing));
+  syncButton.title = syncing ? 'Refreshing mail…' : 'Refresh mail';
+  syncButton.setAttribute('aria-label', syncButton.title);
   if (lastRendered !== message?.id) $('reader-scroll').scrollTop = 0;
   lastRendered = message?.id;
   if (focus && !focus.isConnected) {
@@ -466,16 +468,13 @@ async function sync(manual) {
 function toggleNav(open) {
   workspace.classList.toggle('nav-open', open);
   const expanded = narrowNav.matches ? open : workspace.dataset.sidebar === 'expanded';
-  const action = narrowNav.matches ? 'Close sidebar' : expanded ? 'Collapse sidebar' : 'Expand sidebar';
+  const action = narrowNav.matches
+    ? (open ? 'Close sidebar' : 'Show sidebar')
+    : (expanded ? 'Collapse sidebar' : 'Expand sidebar');
   const toggle = document.querySelector('.sidebar-toggle');
   toggle.setAttribute('aria-expanded', String(expanded));
   toggle.setAttribute('aria-label', action);
   toggle.title = action;
-
-  const reveal = document.querySelector('.reveal-sidebar');
-  const needsReveal = narrowNav.matches ? !open : workspace.dataset.sidebar === 'hidden';
-  reveal.hidden = !needsReveal;
-  reveal.setAttribute('aria-expanded', String(expanded));
 }
 
 async function openMessage(id, fromList = false) {
@@ -544,6 +543,20 @@ function showFiles() {
     `<button class="button" type="button" data-action="remove-file" data-value="${index}" aria-label="Remove ${escape(file.name)}">${escape(file.name)} ${icon('close')}</button>`).join('');
 }
 
+function setExtraRecipientsVisible(visible) {
+  $('compose-cc-row').hidden = !visible;
+  $('compose-bcc-row').hidden = !visible;
+  const toggle = $('compose-cc-toggle');
+  toggle.setAttribute('aria-expanded', String(visible));
+  toggle.textContent = visible ? 'Hide Cc / Bcc' : 'Cc / Bcc';
+}
+
+$('compose-cc-toggle').addEventListener('click', () => {
+  const next = $('compose-cc-row').hidden;
+  setExtraRecipientsVisible(next);
+  if (next) $('compose-cc').focus();
+});
+
 async function openComposer(action, message, suggestion) {
   if (!state.account.id) return accountSetup.open();
   if (composer.open || (!message && action !== 'compose')) return;
@@ -570,6 +583,7 @@ async function openComposer(action, message, suggestion) {
   $('compose-title').textContent = { reply: 'Reply', 'reply-all': 'Reply all', forward: 'Forward', edit: 'Edit draft' }[action] || 'New message';
   $('compose-status').textContent = state.account.id === 'demo' ? 'Sample mailbox · Messages are saved locally.' : '';
   ['to', 'cc', 'bcc', 'subject'].forEach(field => { composeForm.elements[field].value = currentDraft[field] || ''; });
+  setExtraRecipientsVisible(Boolean(currentDraft.cc || currentDraft.bcc));
   richEditor.load(currentDraft.body, currentDraft.html);
   resetComposerAssistant();
   showFiles();
@@ -849,6 +863,7 @@ const preferences = {
   messageFormat: { control: 'email-format', fallback: 'html', apply: formattedReader.setMode },
   messageWidth: { control: 'message-width', fallback: 'centered', apply: width => {
     workspace.dataset.messageWidth = width;
+    formattedReader.setWidth(width);
   } },
 };
 
@@ -908,6 +923,29 @@ const plugins = createPlugins({
   confirm: confirmAction,
   notify: showToast,
   errorMessage,
+  onStateChange: () => syncScheduleChrome(),
+});
+
+function syncScheduleChrome() {
+  const calOpen = calendar.isOpen();
+  const agendaOpen = plugins.isAgendaOpen();
+  const mode = calOpen ? 'calendar' : agendaOpen ? 'agenda' : '';
+  if (mode) document.body.dataset.schedule = mode;
+  else delete document.body.dataset.schedule;
+  $('tab-agenda').setAttribute('aria-selected', String(mode === 'agenda'));
+  $('tab-calendar').setAttribute('aria-selected', String(mode === 'calendar'));
+  if (calOpen) $('extension-back').hidden = false;
+  else if (!plugins.isOpen()) $('extension-back').hidden = true;
+  $('title-agenda').setAttribute('aria-expanded', String(Boolean(mode)));
+}
+
+function closeSchedule(restoreFocus = false) {
+  if (calendar.isOpen()) calendar.close();
+  plugins.showMail(restoreFocus);
+  syncScheduleChrome();
+}
+$('extension-back').addEventListener('click', () => {
+  if (calendar.isOpen()) calendar.close();
 });
 
 function launcherShortcut(event) {
@@ -943,7 +981,6 @@ function launcherCommands(searching) {
     command('Use compact density', 'panel', 'density', 'Appearance', 'spacing rows compactness', 'compact'),
     command('Use balanced density', 'panel', 'density', 'Appearance', 'spacing rows compactness', 'balanced'),
     command('Use roomy density', 'panel', 'density', 'Appearance', 'spacing rows compactness', 'roomy'),
-    command('Hide sidebar', 'panel', 'sidebar', 'Appearance', 'zen focus mailboxes', 'hidden'),
     command('Collapse sidebar to icons', 'panel', 'sidebar', 'Appearance', 'zen reduce mailboxes', 'collapsed'),
     command('Expand sidebar', 'panel', 'sidebar', 'Appearance', 'show mailboxes', 'expanded'),
     command('Use dark theme', 'settings', 'theme', 'Appearance', 'night colors', 'dark'),
@@ -1048,12 +1085,20 @@ async function copySender(address) {
 
 async function handleAction(action, value, message) {
   switch (action) {
-    case 'open': plugins.showMail(); return openMessage(value, true);
+    case 'open': closeSchedule(); return openMessage(value, true);
     case 'extensions': return plugins.showManager();
-    case 'close-plugin': return plugins.showMail(true);
-    case 'agenda-shortcut': return plugins.toggleAgenda();
+    case 'close-plugin': return closeSchedule(true);
+    case 'agenda-shortcut':
+      if (calendar.isOpen()) return closeSchedule(true);
+      return plugins.toggleAgenda();
+    case 'switch-calendar': return state.account.id ? calendar.open(state.account) : accountSetup.open();
+    case 'switch-agenda':
+      if (calendar.isOpen()) calendar.close();
+      if (!plugins.isAgendaOpen()) return plugins.toggleAgenda();
+      return;
     case 'extension-open':
       if (narrowNav.matches) toggleNav(false);
+      if (value !== 'calendar' && calendar.isOpen()) calendar.close();
       return plugins.open(value);
     case 'extension-command': return plugins.open(...value.split(':'));
     case 'select-message': return selectMessage(message?.id, false, true);
@@ -1094,18 +1139,13 @@ async function handleAction(action, value, message) {
     case 'previous': return step(-1);
     case 'next': return step(1);
     case 'back': workspace.classList.remove('reading'); document.querySelector('.message-row[aria-current]')?.focus(); return;
-    case 'close-sidebar': toggleNav(false); document.querySelector('.reveal-sidebar').focus(); return;
-    case 'show-sidebar':
-      if (narrowNav.matches) toggleNav(true);
-      else setPreference('sidebar', 'expanded');
-      document.querySelector('.sidebar-toggle').focus();
-      return;
+    case 'close-sidebar': toggleNav(false); document.querySelector('.sidebar-toggle').focus(); return;
     case 'navigation':
-      if (narrowNav.matches) return handleAction('close-sidebar');
+      if (narrowNav.matches) toggleNav(!workspace.classList.contains('nav-open'));
       else setPreference('sidebar', workspace.dataset.sidebar === 'expanded' ? 'collapsed' : 'expanded');
       return;
     case 'folder':
-      plugins.showMail();
+      closeSchedule();
       clearSelection();
       state.folder = value;
       state.query = '';
@@ -1179,6 +1219,11 @@ document.addEventListener('keydown', event => {
     selectVisible(false);
     return;
   }
+  if (event.key === 'Escape' && calendar.isOpen() && !document.querySelector('dialog:modal')) {
+    event.preventDefault();
+    closeSchedule(true);
+    return;
+  }
   if (event.key === 'Escape' && workspace.classList.contains('nav-open')) {
     event.preventDefault();
     void handleAction('close-sidebar');
@@ -1205,6 +1250,7 @@ async function androidBack() {
     if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
     return;
   }
+  if (calendar.isOpen()) return closeSchedule(true);
   if (workspace.classList.contains('nav-open')) return handleAction('close-sidebar');
   if (['workspace', 'panel'].includes(workspace.dataset.extension)) return handleAction('close-plugin');
   if (workspace.classList.contains('reading') && matchMedia('(max-width: 560px)').matches) {

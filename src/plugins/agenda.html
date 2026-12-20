@@ -18,6 +18,8 @@
   .agenda-icon:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
   .agenda-icon:disabled { opacity: .48; cursor: default; }
   .agenda-icon svg { width: 18px; height: 18px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #refresh-tasks[aria-busy="true"] svg { animation: spin 1s linear infinite; }
   ul { padding: 0; margin: 5px 0; }
   header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
   .remote-task { align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
@@ -257,14 +259,31 @@
     }));
   }
 
+  let hasRendered = false;
+
   async function loadCalDav(saved = '') {
     if (loading) return;
     loading = true;
     const requestedDay = new Date().toDateString();
     updateCalDavControls();
-    setCalDavStatus(saved || 'Loading your agenda…');
+    refresh.setAttribute('aria-busy', 'true');
+    if (!hasRendered && typeof sumi.agendaWeekCached === 'function') {
+      try {
+        const cached = await sumi.agendaWeekCached();
+        if (cached) {
+          hasRendered = true;
+          writableLists = (cached.lists || []).filter(list => list.writable);
+          showAgenda(cached);
+          setCalDavStatus(saved);
+        }
+      } catch {
+        // Ignore cache read failures and continue loading live data.
+      }
+    }
+    if (!hasRendered) setCalDavStatus(saved || 'Loading your agenda…');
     try {
       const result = await sumi.agendaWeek();
+      hasRendered = true;
       lastLoadDay = requestedDay;
       writableLists = result.lists.filter(list => list.writable);
       showAgenda(result);
@@ -275,6 +294,7 @@
       setCalDavStatus(saved ? saved + ' Refresh to see the latest agenda. ' + error.message : error.message);
     } finally {
       loading = false;
+      refresh.setAttribute('aria-busy', 'false');
       updateCalDavControls();
       if (pendingNewTask) {
         pendingNewTask = false;
