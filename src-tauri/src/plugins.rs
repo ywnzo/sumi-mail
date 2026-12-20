@@ -139,6 +139,7 @@ pub fn initialize(db: &Connection) -> rusqlite::Result<()> {
                 | "b2f66ccc4a1b2c8b3824e70699fadff14d252e0f2f4c41dd90a9b65e71b9fe44"
                 | "6c8e1425a4d39054348c8455e9aff47b7ad35c11d55cd07d063d40cc195353ca"
                 | "2abbf58cf6b39fc5af749f822290d4535b440a35ee26cd653a04daa2fbe5a8c7"
+                | "91fef3f3bba9520b96696e6a736b0801335e5dd9e815c161df5264b67171baca"
         )
     }) {
         db.execute(
@@ -163,12 +164,8 @@ pub(super) async fn workspace_agenda_week(
 ) -> Result<Option<crate::caldav::AgendaWeek>> {
     state
         .dispatch(false, move |db| {
-            if agenda_settings(db, &account)?.is_none() {
-                return Ok(None);
-            }
-            crate::caldav::client(db, &account)?
-                .agenda_week(&start, &end)
-                .map(Some)
+            ensure_bundled_agenda(db)?;
+            crate::caldav::agenda_week_all(db, &account, &start, &end)
         })
         .await
 }
@@ -182,23 +179,17 @@ pub(super) async fn change_workspace_agenda_task(
 ) -> Result<()> {
     state
         .dispatch(false, move |db| {
-            let settings = agenda_settings(db, &account)?
-                .ok_or("Connect a CalDAV task list before editing tasks.")?;
-            if settings.google {
-                return Err(
-                    "Google Calendar’s CalDAV connection does not expose Google Tasks.".into(),
-                );
-            }
-            crate::caldav::client(db, &account)?.change_task(&calendar, change)
+            ensure_bundled_agenda(db)?;
+            crate::caldav::change_task_for_account(db, &account, &calendar, change)
         })
         .await
 }
 
-fn agenda_settings(db: &Connection, account: &str) -> Result<Option<crate::caldav::Settings>> {
+fn ensure_bundled_agenda(db: &Connection) -> Result<()> {
     if !load(db, "agenda")?.is_some_and(|package| package.html == bundled_agenda()) {
         return Err("Calendar and task access is available to the bundled Agenda.".into());
     }
-    crate::caldav::settings(db, account)
+    Ok(())
 }
 
 fn load(db: &Connection, id: &str) -> Result<Option<Package>> {

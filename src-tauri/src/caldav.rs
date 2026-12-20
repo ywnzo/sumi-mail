@@ -1395,6 +1395,82 @@ pub fn remove(db: &Connection, account: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn agenda_week_all(
+    db: &Connection,
+    account: &str,
+    start: &str,
+    end: &str,
+) -> Result<Option<AgendaWeek>> {
+    let conns = connections(db, account)?;
+    if conns.is_empty() {
+        return Ok(None);
+    }
+    let mut combined = AgendaWeek {
+        schedule: TaskLists {
+            tasks: Vec::new(),
+            lists: Vec::new(),
+            skipped: 0,
+        },
+        events: Vec::new(),
+        skipped_events: 0,
+    };
+    let mut succeeded = 0usize;
+    let mut first_error: Option<String> = None;
+    for conn in &conns {
+        match client(db, &conn.id).and_then(|dav| dav.agenda_week(start, end)) {
+            Ok(week) => {
+                succeeded += 1;
+                combined.events.extend(week.events);
+                combined.skipped_events += week.skipped_events;
+                combined.schedule.tasks.extend(week.schedule.tasks);
+                combined.schedule.lists.extend(week.schedule.lists);
+                combined.schedule.skipped += week.schedule.skipped;
+            }
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+                combined.skipped_events += 1;
+            }
+        }
+    }
+    if succeeded == 0 {
+        return Err(first_error.unwrap_or_else(|| "Couldn’t load your calendar.".into()));
+    }
+    Ok(Some(combined))
+}
+
+pub fn change_task_for_account(
+    db: &Connection,
+    account: &str,
+    calendar: &str,
+    change: TaskChange,
+) -> Result<()> {
+    let conns = connections(db, account)?;
+    if conns.is_empty() {
+        return Err("Connect a CalDAV task list before editing tasks.".into());
+    }
+    let caldav_conns: Vec<_> = conns.iter().filter(|conn| !conn.settings.google).collect();
+    if caldav_conns.is_empty() {
+        return Err(
+            "Google Calendar’s CalDAV connection does not expose Google Tasks.".into(),
+        );
+    }
+    let target_origin = Url::parse(calendar).ok().map(|url| url.origin());
+    let chosen = caldav_conns
+        .iter()
+        .find(|conn| {
+            target_origin.is_some()
+                && Url::parse(conn.settings.server.trim())
+                    .ok()
+                    .map(|url| url.origin())
+                    == target_origin
+        })
+        .copied()
+        .unwrap_or(caldav_conns[0]);
+    client(db, &chosen.id)?.change_task(calendar, change)
+}
+
 pub fn client(db: &Connection, account: &str) -> Result<DavClient> {
     let settings = settings(db, account)?.ok_or("Connect a CalDAV calendar first.")?;
     let password = if settings.google {
