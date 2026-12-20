@@ -1,0 +1,1 @@
+Simplifies the sidebar, fixes full-width email scaling and browser link opening, adds a zen full-area calendar with multi-account support, built-in holiday calendars, drag-and-drop rescheduling, custom date/time pickers, and stale-while-revalidate caching for Agenda and Calendar.
