@@ -1,0 +1,1 @@
+Dialogs now fill the screen on narrow displays. Settings, the composer, calendar, contacts and the assistant use the available space. Long drafts scroll independently, and the date picker has a close button.
