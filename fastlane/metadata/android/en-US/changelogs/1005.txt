@@ -1,0 +1,1 @@
+Set up sender logos from the inbox, see cached logo counts and retry missed lookups. Sumi can now download and verify GitHub updates in the background. Android asks before installing. Manage automatic downloads in Settings → Updates.
