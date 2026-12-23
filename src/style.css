@@ -957,6 +957,11 @@ label:has(input:is([type="checkbox"], [type="radio"]):focus-visible) {
   .settings-tabs [role="tab"]:focus-visible { outline: 1px solid Highlight; outline-offset: -2px; }
 }
 @media (max-width: 620px) {
+  #settings {
+    width: 100vw; max-width: none; height: 100dvh; max-height: none;
+    margin: 0; border: 0; border-radius: 0; box-shadow: none;
+  }
+  .settings-shell { height: 100%; }
   .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-tabs {
     flex-direction: row; gap: 1px; overflow-x: auto; overflow-y: hidden; padding: 3px 4px 0;
