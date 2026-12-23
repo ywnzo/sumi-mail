@@ -67,3 +67,29 @@ pub async fn background_android() -> Result<()> {
         "Couldn’t return to the Android home screen.",
     )
 }
+
+#[tauri::command]
+pub async fn check_android_update() -> Result<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        invoke(
+            "checkUpdate",
+            json!({}),
+            "Couldn’t download or verify the Android update. Try again.",
+        )
+    })
+    .await
+    .map_err(|_| "The update check was interrupted.")?
+}
+
+#[tauri::command]
+pub async fn install_android_update(version: String) -> Result<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        invoke(
+            "installUpdate",
+            json!({ "version": version }),
+            "Couldn’t verify or open the APK. Check for updates again.",
+        )
+    })
+    .await
+    .map_err(|_| "The update was interrupted.")?
+}

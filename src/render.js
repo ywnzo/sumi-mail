@@ -292,6 +292,7 @@ export function renderReader(message, index, length, replaceBody = true, account
           <p class="image-sender" id="image-preference-address" hidden></p>
         </div>
         <div class="letter-contact-actions" id="letter-contact-actions" hidden>
+          <button type="button" data-action="sender-logos">${icon('settings')}<span>Sender logo settings</span></button>
           <button type="button" data-action="choose-contact-photo">${icon('image')}<span id="choose-photo-label">Choose contact photo</span></button>
           <button type="button" data-action="remove-contact-photo" id="remove-contact-photo" hidden>${icon('trash')}<span>Remove contact photo</span></button>
         </div>

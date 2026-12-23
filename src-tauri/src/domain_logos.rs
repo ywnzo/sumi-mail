@@ -54,6 +54,14 @@ pub fn save_preferences(
     account: &str,
     value: LogoPreferences,
 ) -> store::Result<()> {
+    // Re-enabling a source retries failed lookups, keeping successful thumbnails.
+    db.execute(
+        "DELETE FROM domain_logo_cache WHERE account=?1 AND png IS NULL AND EXISTS (
+            SELECT 1 FROM domain_logo_preferences WHERE account=?1 AND
+            ((source=0 AND ?2 AND NOT published) OR (source=1 AND ?3 AND NOT google)))",
+        params![account, value.published, value.google],
+    )
+    .map_err(store::db_error)?;
     db.execute(
         "INSERT INTO domain_logo_preferences VALUES (?1, ?2, ?3)
          ON CONFLICT(account) DO UPDATE SET published=excluded.published, google=excluded.google",

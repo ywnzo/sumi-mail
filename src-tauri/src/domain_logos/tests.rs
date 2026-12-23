@@ -71,4 +71,55 @@ fn cache_is_account_scoped_and_respects_both_settings() {
     let entries = cached(&db, "one", now + TTL - 1).unwrap();
     assert_eq!(entries["other.com"][GOOGLE], Some(false));
     assert!(cached(&db, "one", now + TTL).unwrap().is_empty());
+
+    save_preferences(&db, "one", LogoPreferences::default()).unwrap();
+    save_preferences(
+        &db,
+        "one",
+        LogoPreferences {
+            published: false,
+            google: true,
+        },
+    )
+    .unwrap();
+    let entries = cached(&db, "one", now).unwrap();
+    assert!(!entries.contains_key("other.com"));
+    assert_eq!(entries["example.com"][GOOGLE], Some(true));
+}
+
+#[test]
+#[ignore = "uses public Cloudflare DNS, a BIMI host and Google Favicons"]
+fn public_logo_providers_return_pngs() {
+    let mut db = Connection::open_in_memory().unwrap();
+    store::initialize(&mut db).unwrap();
+    db.execute("INSERT INTO accounts VALUES ('one', '{}')", [])
+        .unwrap();
+    for (id, address) in ["a@email.cz", "b@paypal.com", "c@EMAIL.CZ"]
+        .iter()
+        .enumerate()
+    {
+        db.execute("INSERT INTO messages(id,account,folder,json) VALUES (?1,'one','inbox',json_object('address',?2))",params![id, address]).unwrap();
+    }
+    let domains = recent_domains(&db, "one").unwrap();
+    assert_eq!(domains.len(), 2);
+    save_preferences(
+        &db,
+        "one",
+        LogoPreferences {
+            published: true,
+            google: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(refresh(&db, "one", &domains).unwrap(), (true, false));
+    let logos = serde_json::to_value(store::avatars(&mut db, "one").unwrap()).unwrap();
+    for domain in domains {
+        assert!(logos["domains"][&domain]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,iVBOR"));
+    }
+    let entries = cached(&db, "one", chrono::Utc::now().timestamp()).unwrap();
+    assert_eq!(entries["paypal.com"][PUBLISHED], Some(true));
+    assert_eq!(entries["email.cz"][GOOGLE], Some(true));
 }

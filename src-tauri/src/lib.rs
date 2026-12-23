@@ -31,6 +31,7 @@ use tauri::{Emitter, Manager, State};
 struct Mailbox {
     path: PathBuf,
     network: Arc<Mutex<()>>,
+    logo_wake: std::sync::mpsc::SyncSender<()>,
 }
 
 impl Mailbox {
@@ -522,7 +523,9 @@ async fn set_domain_logo_preferences(
         .dispatch(false, move |db| {
             domain_logos::save_preferences(db, &account, preferences)
         })
-        .await
+        .await?;
+    let _ = state.logo_wake.try_send(());
+    Ok(())
 }
 
 #[tauri::command]
@@ -1323,7 +1326,11 @@ fn prepare_file(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
-fn domain_logo_monitor(mailbox: Mailbox, app: tauri::AppHandle) {
+fn domain_logo_monitor(
+    mailbox: Mailbox,
+    app: tauri::AppHandle,
+    requests: std::sync::mpsc::Receiver<()>,
+) {
     std::thread::spawn(move || {
         use std::{collections::HashMap, time::Instant};
 
@@ -1353,7 +1360,11 @@ fn domain_logo_monitor(mailbox: Mailbox, app: tauri::AppHandle) {
                     }
                 }
             }
-            std::thread::sleep(Duration::from_secs(if more { 1 } else { 15 }));
+            match requests.recv_timeout(Duration::from_secs(if more { 1 } else { 15 })) {
+                Ok(()) => recent.clear(),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (),
+            }
         }
     });
 }
@@ -1585,13 +1596,15 @@ pub fn run() {
             let mut db = Connection::open(&path)?;
             store::initialize(&mut db)?;
             plugins::initialize(&db)?;
+            let (logo_wake, logo_requests) = std::sync::mpsc::sync_channel(1);
             let mailbox = Mailbox {
+                logo_wake,
                 path,
                 network: Arc::new(Mutex::new(())),
             };
             app.manage(mailbox.clone());
             inbox_monitor(mailbox.clone(), app.handle().clone());
-            domain_logo_monitor(mailbox.clone(), app.handle().clone());
+            domain_logo_monitor(mailbox.clone(), app.handle().clone(), logo_requests);
             backfill(mailbox);
             #[cfg(desktop)]
             if let Err(error) = install_tray(app) {
@@ -1616,6 +1629,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "android")]
             android::background_android,
+            #[cfg(target_os = "android")]
+            android::check_android_update,
+            #[cfg(target_os = "android")]
+            android::install_android_update,
             notifications::notification_settings,
             notifications::set_mail_notifications,
             notifications::test_system_notification,

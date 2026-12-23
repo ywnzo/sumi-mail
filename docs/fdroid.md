@@ -12,6 +12,8 @@ The checked-in Gradle wrapper JAR matches an [official Gradle wrapper checksum](
 
 The Android app uses standard IMAP, SMTP and HTTPS CalDAV. The OpenAI API assistant is optional and requires a separately supplied API key. Disclose this service to reviewers for an [anti-feature assessment](https://f-droid.org/docs/Anti-Features/). The core mail and calendar features work independently of it. Optional sender logos send domains to Cloudflare DNS and published image hosts, with a separate opt-in for Google Favicons.
 
+The GitHub build also checks for APK updates and requests `REQUEST_INSTALL_PACKAGES`. Before submitting a store-managed build, remove the GitHub updater and its install permission from that variant.
+
 ## Build and submit
 
 1. Pick a tagged source release that includes the license and the listing under `fastlane/metadata/android/en-US`. Use the version code reported by the resulting APK.

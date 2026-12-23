@@ -18,9 +18,11 @@ All interface assets are bundled into the native executable. Starting the app re
 
 The portable Linux x86-64 release checks GitHub when it opens and periodically while it is visible. You can also use **Settings → Updates**. Sumi installs only after you confirm and verifies the download against GitHub’s SHA-256 digest. After installation, choose **Quit Sumi** and reopen the app to use the new version. Keep the executable named `Sumi` in a folder you own and can write to.
 
-For each release tagged `v<version>`, upload `Sumi-<version>-Linux-x86_64.tar.gz` containing the executable as a single file named `Sumi` at the archive root. The updater uses the latest stable GitHub release. Upload the Android APK to the same release.
+For each release tagged `v<version>`, upload `Sumi-<version>-Linux-x86_64.tar.gz` containing the executable as a single file named `Sumi` at the archive root. The updater uses the latest stable GitHub release. Upload the signed `Sumi-<version>-Android-arm64.apk` to the same release.
 
 ## Android
+
+The GitHub build checks for stable releases when you open Sumi and hourly while it is visible. It downloads updates to private cache, including on mobile data. Turn this off or check manually in **Settings → Updates**. Sumi checks the APK size, SHA-256 digest, package name, version and signing certificates before offering installation. Tap **Install update** to open Android’s installer. If Android asks you to allow installs from Sumi, grant permission and tap **Install update** again.
 
 The Android app supports Android 10 and newer. Open the mailbox drawer, Agenda, command launcher, or composer from the top bar. The Android back gesture returns to the inbox from a message and saves an open composer as a draft. Android Keystore protects credentials, and downloads appear in the system Downloads folder.
 
@@ -66,7 +68,7 @@ The message’s three-dot menu lets you choose, replace, or remove a local photo
 
 Under **Settings → Accounts → Verified BIMI logos**, enter your receiving server’s authentication service hostname if your provider or administrator supplies one. This requires a receiver that validates BIMI, strips externally supplied BIMI and matching Authentication-Results headers, and embeds the verified SVG in a BIMI-Indicator header. Sumi validates the receiver, sender domain, and any supplied indicator hash, then rasterizes the indicator during mailbox sync.
 
-Under **Settings → Accounts → Sender logos**, enable **Look up published domain logos** to query Cloudflare DNS and fetch logos from the published hosts. **Use Google Favicons** separately opts in to sending sender domains to Google for website icons. Both are off by default. These images are decorative. Sumi checks recent inbox and archive domains in the background and caches logos and misses for six hours.
+Choose **Set up sender logos** in the inbox or **Sender logo settings** in a message’s three-dot menu. Under **Settings → Accounts → Sender logos**, enable **Look up published domain logos** to query Cloudflare DNS and fetch logos from the published hosts. **Use Google Favicons** separately opts in to sending sender domains to Google for website icons. Both are off by default. These images are decorative. Sumi checks recent inbox and archive domains in the background and caches logos and misses for six hours. The settings show the number of cached domains. Turning a source off and on retries missed lookups.
 
 ### Mail assistant
 

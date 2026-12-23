@@ -3,7 +3,7 @@ import { cleanMailLabel } from './mail-text.js';
 import { android, call, native } from './api.js';
 import { createLauncher } from './launcher.js';
 import { createCalendar } from './calendar.js';
-import { initLinuxUpdater, linuxUpdaterPlatform } from './updater.js';
+import { initUpdater, linuxUpdaterPlatform } from './updater.js';
 import { createSettingsNavigation } from './settings-navigation.js';
 import { createContactBook } from './contacts.js';
 import { initRecipientSuggestions } from './recipient-suggestions.js';
@@ -41,7 +41,7 @@ initRecipientSuggestions(composeForm, () => currentDraft?.account);
 const contactBook = createContactBook({ confirm: confirmAction, errorMessage });
 const calendar = createCalendar({ confirm: confirmAction, errorMessage, onStateChange: () => syncScheduleChrome() });
 const linuxUpdater = native && !android && linuxUpdaterPlatform(navigator.userAgent);
-if (!linuxUpdater) {
+if (!linuxUpdater && !(native && android)) {
   $('settings-tab-updates').remove();
   $('settings-updates').remove();
 }
@@ -348,6 +348,7 @@ async function reloadAvatars(account) {
   const avatars = await call('list_avatars', { account });
   if (state.account.id !== account || request !== avatarRequest) return;
   state.avatars = avatars;
+  renderLogoStatus();
   renderList(state, visibleMessages());
   renderReaderAvatar(lastContent, avatars);
   renderContactActions(lastContent);
@@ -407,6 +408,9 @@ async function switchAccount(id, syncAfter = true) {
   }
   clearSelection();
   state.account = account;
+  loadedDomainLogoPreferences = undefined;
+  $('logo-hint').hidden = true;
+  void loadDomainLogoSettings();
   plugins.accountChanged();
   state.messages = [];
   retainedMail.clear();
@@ -671,16 +675,34 @@ const publishedDomainLogos = $('published-domain-logos');
 const googleDomainLogos = $('google-domain-logos');
 let loadedDomainLogoPreferences;
 
+const logoHintKey = () => 'sumi.logoHint.' + state.account.id;
+$('dismiss-logo-hint').addEventListener('click', () => {
+  localStorage.setItem(logoHintKey(), 'dismissed');
+  $('logo-hint').hidden = true;
+});
+
+function renderLogoStatus() {
+  if (!loadedDomainLogoPreferences) return;
+  const { published, google } = loadedDomainLogoPreferences;
+  const count = Object.keys(state.avatars?.domains || {}).length;
+  domainLogoStatus.textContent = !published && !google ? 'Off. Choose one or both sources for this account.'
+    : count ? `${count} sender domain${count === 1 ? '' : 's'} with cached logos.`
+    : 'No logos cached yet. Sumi checks recent senders in the background.';
+}
+
 function showDomainLogoPreferences(preferences) {
   loadedDomainLogoPreferences = preferences;
   publishedDomainLogos.checked = preferences.published;
   googleDomainLogos.checked = preferences.google;
+  $('logo-hint').hidden = preferences.google || preferences.published || Boolean(localStorage.getItem(logoHintKey()));
+  renderLogoStatus();
 }
 
 async function loadDomainLogoSettings() {
   const account = state.account.id;
   domainLogoForm.hidden = !native || !account || account === 'demo';
   if (domainLogoForm.hidden) return;
+  $('logo-legend').textContent = 'Sender logos · ' + state.account.email;
   domainLogoFields.disabled = true;
   domainLogoStatus.textContent = '';
   try {
@@ -1177,6 +1199,11 @@ async function handleAction(action, value, message) {
     case 'contacts': return contactBook.open(state.account.id);
     case 'settings-calendar': $('settings').close(); return handleAction('calendar');
     case 'calendar': return state.account.id ? calendar.open(state.account) : accountSetup.open();
+    case 'sender-logos':
+      $('letter-format')?.hidePopover?.();
+      await handleAction('settings', 'accounts');
+      domainLogoForm.scrollIntoView({ block: 'center' });
+      return;
     case 'settings':
       renderAccounts();
       settingsNavigation.open(value);
@@ -1193,6 +1220,7 @@ async function handleAction(action, value, message) {
       state.accounts = await call('list_accounts');
       if (state.account.id === value) await switchAccount();
       renderAccounts();
+      void loadDomainLogoSettings();
       void loadBimiSettings();
       showToast('Account disconnected.');
       return;
@@ -1319,4 +1347,4 @@ try {
   showToast(errorMessage(error));
 }
 
-if (linuxUpdater) void initLinuxUpdater({ errorMessage });
+if (linuxUpdater || (native && android)) void initUpdater({ errorMessage, android });

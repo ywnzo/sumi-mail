@@ -1008,3 +1008,8 @@ label:has(input:is([type="checkbox"], [type="radio"]):focus-visible) {
 }
 
 .settings-page .settings-subheading { margin-top: 17px; }
+
+#logo-hint { display: flex; align-items: center; justify-content: space-between; padding: 0 12px; color: var(--muted); font-size: 12px; }
+#logo-hint button { min-height: 36px; padding: 0 8px; }
+#logo-hint button:hover { color: var(--ink); }
+#dismiss-logo-hint { font-size: 18px; }

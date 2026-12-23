@@ -33,8 +33,38 @@ class NotificationRequest {
     lateinit var body: String
 }
 
+@InvokeArg
+class UpdateRequest {
+    lateinit var version: String
+}
+
 @TauriPlugin
 class AndroidServices(private val activity: Activity) : Plugin(activity) {
+    private val updates by lazy { Updates(activity) }
+
+    @Command
+    fun checkUpdate(invoke: Invoke) {
+        kotlin.concurrent.thread {
+            try {
+                invoke.resolveObject(updates.prepare())
+            } catch (_: Exception) {
+                invoke.reject("Update unavailable")
+            }
+        }
+    }
+
+    @Command
+    fun installUpdate(invoke: Invoke) {
+        val version = invoke.parseArgs(UpdateRequest::class.java).version
+        kotlin.concurrent.thread {
+            try {
+                invoke.resolveObject(updates.install(version))
+            } catch (_: Exception) {
+                invoke.reject("Could not verify or install update")
+            }
+        }
+    }
+
     private fun attachment(invoke: Invoke): File {
         val path = invoke.parseArgs(AttachmentRequest::class.java).path
         val root = File(activity.cacheDir, "opened-attachments").canonicalFile

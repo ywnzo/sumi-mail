@@ -68,6 +68,10 @@
           <button type="button" class="bulk-button" data-action="bulk-trash"><span data-icon="trash"></span>Trash</button>
         </div>
       </header>
+      <div id="logo-hint" hidden>
+        <button type="button" data-action="sender-logos">Set up sender logos</button>
+        <button type="button" id="dismiss-logo-hint" aria-label="Dismiss sender logo setup">×</button>
+      </div>
       <div class="message-list" id="message-list"><div id="message-rows"></div><button type="button" class="older-mail" id="older-mail" hidden>Load older messages</button></div>
       <footer class="list-footer" id="list-footer"></footer>
     </section>
@@ -382,11 +386,11 @@
             </div>
             <form id="domain-logo-settings" hidden>
               <fieldset id="domain-logo-fields" disabled>
-                <legend>Sender logos</legend>
+                <legend id="logo-legend">Sender logos</legend>
                 <label for="published-domain-logos"><input id="published-domain-logos" type="checkbox" aria-describedby="published-domain-logos-help"> Look up published domain logos</label>
                 <p class="settings-note" id="published-domain-logos-help">Sends sender domains to Cloudflare DNS and downloads logos from their published hosts.</p>
                 <label for="google-domain-logos"><input id="google-domain-logos" type="checkbox" aria-describedby="google-domain-logos-help"> Use Google Favicons</label>
-                <p class="settings-note" id="google-domain-logos-help">Sends sender domains to Google to find website icons.</p>
+                <p class="settings-note" id="google-domain-logos-help">Sends sender domains to Google for website icons. Useful for senders without a published logo.</p>
               </fieldset>
               <p id="domain-logo-status" class="form-status" role="status"></p>
             </form>
@@ -450,6 +454,8 @@
           </section>
           <section class="settings-page" id="settings-updates" role="tabpanel" aria-labelledby="settings-tab-updates" hidden>
             <h2>Updates</h2>
+            <label id="android-auto-label" hidden><input type="checkbox" id="android-auto-update"> Automatically check GitHub and download updates</label>
+            <p class="settings-note" id="android-update-note" hidden>Android asks before installing. Downloads may use mobile data.</p>
             <button type="button" class="button" id="update-check" disabled>Check for updates</button>
             <p id="update-check-status" class="form-status" role="status"></p>
           </section>
