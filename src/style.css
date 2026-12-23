@@ -423,10 +423,9 @@ dialog[open] { animation: appear 160ms ease-out; }
 @keyframes turn { to { transform: rotate(360deg); } }
 
 @media (max-width: 620px) {
-  .setup { width: min(94vw, 490px); }
-  .setup-layout { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .setup-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; min-height: 0; }
   .setup-photo { display: none; }
-  .setup-main { padding: 17px 21px 20px; }
+  .setup-main { max-height: none; padding: 17px 21px 20px; }
   .setup-welcome { padding: 40px 0 23px; }
   .setup-welcome h1 { font-size: clamp(48px, 10.5vw, 64px); }
   .setup-brand img { width: 27px; height: 27px; }
@@ -798,6 +797,7 @@ select {
   border-radius: 9px; box-shadow: var(--shadow);
 }
 .event-date-picker { width: 248px; }
+.date-picker-close { display: none; }
 .event-date-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 6px; }
 .event-date-head strong { font: 500 13px/1.2 var(--serif); color: var(--ink); }
 .event-date-head .icon-button { width: 28px; height: 28px; }
@@ -957,10 +957,35 @@ label:has(input:is([type="checkbox"], [type="radio"]):focus-visible) {
   .settings-tabs [role="tab"]:focus-visible { outline: 1px solid Highlight; outline-offset: -2px; }
 }
 @media (max-width: 620px) {
-  #settings {
-    width: 100vw; max-width: none; height: 100dvh; max-height: none;
+  :is(dialog, #compose-ai, #event-date-picker) {
+    inset: 0; width: 100vw; max-width: none; height: 100dvh; max-height: none;
     margin: 0; border: 0; border-radius: 0; box-shadow: none;
   }
+  /* Override the inline anchor coordinates used by the desktop popovers. */
+  #compose-ai, #event-date-picker { inset: 0 !important; max-height: none !important; overflow: auto; }
+  #compose-ai-preview { max-height: none; }
+  .date-picker-close { display: flex; justify-content: flex-end; }
+  .event-date-cell, .event-date-head .icon-button, .compose-ai-head .icon-button { min-height: 44px; }
+  .event-date-head .icon-button, .compose-ai-head .icon-button, .date-picker-close .icon-button { width: 44px; height: 44px; }
+  .event-date-cell { border-radius: 12px; }
+  /* Calendar navigation and Back live in the window chrome. */
+  body[data-schedule="calendar"] .window-chrome { z-index: 4; }
+  #calendar { padding-top: var(--chrome-height); overflow: hidden; }
+  #calendar-connection { overflow: auto; }
+  #composer > .dialog-form > :not(.compose-editor) { flex-shrink: 0; }
+  #composer .compose-editor { flex: 1 0 auto; }
+  #composer .compose-body { contain: size; min-height: 110px; }
+  .dialog-footer, .contact-actions, .extension-css-actions { flex-wrap: wrap; }
+  .dialog-form > .dialog-footer { margin-top: auto; }
+  #compose-link > form, #calendar-event-form, #contacts > .dialog-form { height: 100%; }
+  .event-fields { align-content: start; }
+  .event-fields, .contacts-content, .extension-manager, .shortcut-list { flex: 1; min-height: 0; overflow: auto; }
+  #contacts-list { max-height: none; }
+  :is(#extensions, #shortcuts, #preview, #confirmation, #linux-update)[open] { display: flex; flex-direction: column; }
+  :is(#confirmation, #linux-update) .dialog-footer { margin-top: auto; }
+  #preview img { flex: 1; min-height: 0; max-height: none; }
+  .launcher-list { flex: 1; }
+  .launcher-footer { flex-wrap: wrap; gap: 8px; }
   .settings-shell { height: 100%; }
   .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-tabs {
