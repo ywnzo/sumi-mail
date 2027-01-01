@@ -34,6 +34,11 @@ class NotificationRequest {
 }
 
 @InvokeArg
+class BackgroundSyncRequest {
+    var active: Boolean = false
+}
+
+@InvokeArg
 class UpdateRequest {
     lateinit var version: String
 }
@@ -144,6 +149,19 @@ class AndroidServices(private val activity: Activity) : Plugin(activity) {
             } else {
                 invoke.reject("Allow notifications in Android settings.")
             }
+        }
+    }
+
+    @Command
+    fun backgroundSync(invoke: Invoke) {
+        try {
+            val active = invoke.parseArgs(BackgroundSyncRequest::class.java).active
+            val context = activity.applicationContext
+            val intent = Intent(context, SyncService::class.java)
+            if (active) context.startForegroundService(intent) else context.stopService(intent)
+            invoke.resolve()
+        } catch (_: Exception) {
+            invoke.reject("Couldn’t change background sync.")
         }
     }
 

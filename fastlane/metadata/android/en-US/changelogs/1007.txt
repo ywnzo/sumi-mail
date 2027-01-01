@@ -1,0 +1,1 @@
+Faster mailbox sync: message bodies download in batches and the inbox appears first. Android now keeps a low-priority background service running so new-mail notifications arrive while the app is closed. Emails with light text on a missing dark background are now readable, and the Linux window gets a taskbar icon.

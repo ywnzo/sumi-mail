@@ -1,5 +1,5 @@
 import { call, native } from './api.js';
-import { applyEmailWidth, fitEmailZoom, hideOrphanedEmailMetadata, prepareEmailStyle, takeInlineStyles } from './email-style.js';
+import { applyEmailWidth, fitEmailZoom, hideOrphanedEmailMetadata, prepareEmailStyle, repairEmailContrast, takeInlineStyles } from './email-style.js';
 import { needsPlainProjection, visibleEmailText } from './mail-text.js';
 import { $ } from './render.js';
 
@@ -278,6 +278,7 @@ export function createFormattedReader({ shortcut, onError }) {
       body.replaceChildren(template.content);
       bindDelegatedLinks(body);
       prepareEmailStyle(doc, inlineStyles, formatted);
+      repairEmailContrast(doc);
       doc.addEventListener('keydown', shortcut);
       setTheme(document.documentElement.dataset.theme);
       applyEmailWidth(doc, width);

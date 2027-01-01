@@ -372,10 +372,12 @@ fn sync_folder(
             )
             .map_err(|_| IMAP_ERROR)?;
         first_uid = messages.iter().filter_map(|item| item.uid).min();
-        for item in messages
+        let live: Vec<&Fetch> = messages
             .iter()
             .filter(|item| !item.flags().contains(&Flag::Deleted))
-        {
+            .collect();
+        let mut bodies = prefetch_bodies(db, session, account, folder, name, validity, &live);
+        for item in live {
             let Some(uid) = item.uid else { continue };
             if folder == "inbox" {
                 arrivals.push((uid, !item.flags().contains(&Flag::Seen)));
@@ -390,6 +392,7 @@ fn sync_folder(
                 item,
                 uid,
                 bimi_receiver.as_deref(),
+                &mut bodies,
             )?;
             seen.insert(id);
         }
@@ -432,6 +435,56 @@ fn sync_folder(
     Ok(())
 }
 
+/// Downloads the bodies of every message that still needs one in a few batched round trips,
+/// instead of one request per message. Failures fall back to the per-message fetch.
+fn prefetch_bodies(
+    db: &Connection,
+    session: &mut imap::Session<impl std::io::Read + std::io::Write>,
+    account: &Account,
+    folder: &str,
+    name: &str,
+    validity: u32,
+    items: &[&Fetch],
+) -> HashMap<u32, Vec<u8>> {
+    const BATCH_COUNT: usize = 12;
+    const BATCH_BYTES: u64 = 6 * 1024 * 1024;
+    let mailbox_key = URL_SAFE_NO_PAD.encode(name);
+    let mut wanted = Vec::new();
+    for item in items {
+        let (Some(uid), Some(size)) = (item.uid, item.size) else { continue };
+        if size > MAX_MESSAGE {
+            continue;
+        }
+        let id = format!("{}:{folder}:{mailbox_key}:{validity}:{uid}", account.id);
+        let current = store::message_and_remote(db, &id)
+            .is_ok_and(|(message, _)| message.html_version == crate::mail_html::CACHE_VERSION);
+        if current || store::cached(db, &id).is_ok_and(|cached| cached.raw.is_some()) {
+            continue;
+        }
+        wanted.push((uid, size));
+    }
+    let mut bodies = HashMap::new();
+    let mut start = 0;
+    while start < wanted.len() {
+        let mut end = start;
+        let mut bytes = 0u64;
+        while end < wanted.len() && end - start < BATCH_COUNT && (end == start || bytes + u64::from(wanted[end].1) <= BATCH_BYTES) {
+            bytes += u64::from(wanted[end].1);
+            end += 1;
+        }
+        let set = wanted[start..end].iter().map(|(uid, _)| uid.to_string()).collect::<Vec<_>>().join(",");
+        if let Ok(result) = session.uid_fetch(set, format!("(UID BODY.PEEK[]<0.{MAX_MESSAGE}>)")) {
+            for part in result.iter() {
+                if let (Some(uid), Some(body)) = (part.uid, part.body()) {
+                    bodies.insert(uid, body.to_vec());
+                }
+            }
+        }
+        start = end;
+    }
+    bodies
+}
+
 #[allow(clippy::too_many_arguments)]
 fn cache_fetch(
     db: &mut Connection,
@@ -443,6 +496,7 @@ fn cache_fetch(
     item: &Fetch,
     uid: u32,
     bimi_receiver: Option<&str>,
+    bodies: &mut HashMap<u32, Vec<u8>>,
 ) -> Result<String> {
     let mailbox_key = URL_SAFE_NO_PAD.encode(name);
     let id = format!("{}:{folder}:{mailbox_key}:{validity}:{uid}", account.id);
@@ -484,6 +538,8 @@ fn cache_fetch(
         let base = new_message(id.clone(), account, folder, item);
         let bytes = if cached_raw.is_some() {
             cached_raw
+        } else if let Some(body) = bodies.remove(&uid) {
+            Some(body)
         } else if item.size.is_some_and(|size| size <= MAX_MESSAGE) {
             let result = session
                 .uid_fetch(uid.to_string(), format!("BODY.PEEK[]<0.{MAX_MESSAGE}>"))
@@ -692,13 +748,13 @@ pub fn load_older(
         .filter(|item| !item.flags().contains(&Flag::Deleted))
         .collect();
     items.sort_unstable_by_key(|item| std::cmp::Reverse(item.uid));
+    items.retain(|item| {
+        item.uid
+            .is_some_and(|uid| oldest.is_none_or(|oldest| uid < oldest))
+    });
+    let mut bodies = prefetch_bodies(db, &mut session, account, folder, &name, validity, &items);
     for item in items {
-        let Some(uid) = item
-            .uid
-            .filter(|uid| oldest.is_none_or(|oldest| *uid < oldest))
-        else {
-            continue;
-        };
+        let Some(uid) = item.uid else { continue };
         let id = cache_fetch(
             db,
             &mut session,
@@ -709,6 +765,7 @@ pub fn load_older(
             item,
             uid,
             receiver.as_deref(),
+            &mut bodies,
         )?;
         messages.push(store::message_and_remote(db, &id)?.0);
     }
@@ -726,9 +783,21 @@ pub fn refresh_inbox(db: &mut Connection, account: &Account, password: &str) -> 
     result
 }
 
-pub fn refresh(db: &mut Connection, account: &Account, password: &str) -> Result<()> {
+pub fn refresh(
+    db: &mut Connection,
+    account: &Account,
+    password: &str,
+    inbox_ready: impl FnOnce(),
+) -> Result<()> {
     let mut session = login(account, password)?;
-    let folders = folder_names(&mut session)?;
+    let mut folders = folder_names(&mut session)?;
+    let mut inbox_ready = Some(inbox_ready);
+    if let Some(name) = folders.remove("inbox") {
+        sync_folder(db, &mut session, account, "inbox", &name)?;
+        if let Some(ready) = inbox_ready.take() {
+            ready();
+        }
+    }
     for (folder, name) in folders {
         sync_folder(db, &mut session, account, &folder, &name)?;
     }

@@ -55,6 +55,14 @@ pub fn count_arrivals(
     Ok(count)
 }
 
+/// Restores the Android foreground service after a restart when notifications are on.
+#[cfg(target_os = "android")]
+pub fn resume_background_sync(db: &Connection) {
+    if enabled(db).unwrap_or(false) {
+        let _ = crate::android::background_sync(true);
+    }
+}
+
 pub fn new_mail(db: &Connection, count: usize) {
     if cfg!(any(target_os = "linux", target_os = "android"))
         && count > 0
@@ -133,6 +141,8 @@ pub(super) async fn set_mail_notifications(state: State<'_, Mailbox>, active: bo
             if active {
                 crate::android::request_notifications()?;
             }
+            #[cfg(target_os = "android")]
+            crate::android::background_sync(active)?;
             db.execute(
                 "INSERT INTO metadata VALUES ('new_mail_notifications', ?1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",

@@ -165,3 +165,46 @@ export function prepareEmailStyle(doc, styledNodes, formatted) {
     // The safe inline layout is still available if the engine rejects a sender stylesheet.
   }
 }
+
+function parseColor(value) {
+  const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)$/i.exec(String(value ?? '').trim());
+  if (!m) return null;
+  const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : Number(m[4]);
+  return { r: +m[1], g: +m[2], b: +m[3], a };
+}
+
+function luminance({ r, g, b }) {
+  const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+
+export function contrastRatio(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// Sender styles can lose their dark backgrounds (shorthand/images are stripped), leaving
+// light text on the light frame. Replace unreadable text colours with the reader ink.
+export function repairEmailContrast(doc) {
+  const view = doc?.defaultView;
+  const root = doc?.getElementById?.('email-content');
+  if (!view || !root) return;
+  const page = parseColor(view.getComputedStyle(doc.body).backgroundColor);
+  const fallback = page && page.a > 0 ? page : { r: 247, g: 243, b: 235, a: 1 };
+  const background = node => {
+    for (let n = node; n && n.nodeType === 1; n = n.parentElement) {
+      const c = parseColor(view.getComputedStyle(n).backgroundColor);
+      if (c && c.a > 0.5) return c;
+    }
+    return fallback;
+  };
+  for (const node of root.querySelectorAll('*')) {
+    if (![...node.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+    const color = parseColor(view.getComputedStyle(node).color);
+    if (!color || color.a === 0) continue;
+    const bg = background(node);
+    if (contrastRatio(color, bg) >= 3) continue;
+    const dark = luminance(bg) < 0.4;
+    node.style.setProperty('color', dark ? '#f7f3eb' : '#342f29', 'important');
+  }
+}

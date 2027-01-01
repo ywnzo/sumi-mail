@@ -41,6 +41,9 @@ impl Mailbox {
             .map_err(store::db_error)?;
         db.pragma_update(None, "foreign_keys", "ON")
             .map_err(store::db_error)?;
+        // WAL makes NORMAL durable enough for a re-downloadable cache and avoids an fsync per write.
+        db.pragma_update(None, "synchronous", "NORMAL")
+            .map_err(store::db_error)?;
         Ok(db)
     }
 
@@ -804,11 +807,18 @@ async fn search_cached_mail(
 }
 
 #[tauri::command]
-async fn sync_account(state: State<'_, Mailbox>, account: String) -> Result<()> {
+async fn sync_account(
+    app: tauri::AppHandle,
+    state: State<'_, Mailbox>,
+    account: String,
+) -> Result<()> {
     state
         .dispatch(true, move |db| {
             let account = store::get_account(db, &account)?;
-            remote::refresh(db, &account, &remote::unlock(&account.id)?)
+            let id = account.id.clone();
+            remote::refresh(db, &account, &remote::unlock(&account.id)?, || {
+                let _ = app.emit_to("main", "sumi-inbox-ready", &id);
+            })
         })
         .await
 }
@@ -1603,9 +1613,28 @@ pub fn run() {
                 network: Arc::new(Mutex::new(())),
             };
             app.manage(mailbox.clone());
+            #[cfg(target_os = "android")]
+            {
+                let mailbox = mailbox.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(3));
+                    if let Ok(db) = mailbox.open() {
+                        notifications::resume_background_sync(&db);
+                    }
+                });
+            }
             inbox_monitor(mailbox.clone(), app.handle().clone());
             domain_logo_monitor(mailbox.clone(), app.handle().clone(), logo_requests);
             backfill(mailbox);
+            #[cfg(desktop)]
+            if let (Some(window), Ok(image)) = (
+                app.get_webview_window("main"),
+                image::load_from_memory(include_bytes!("../icons/icon.png")),
+            ) {
+                let image = image.into_rgba8();
+                let (width, height) = image.dimensions();
+                let _ = window.set_icon(tauri::image::Image::new_owned(image.into_raw(), width, height));
+            }
             #[cfg(desktop)]
             if let Err(error) = install_tray(app) {
                 eprintln!("Sumi couldn’t install the system tray icon: {error}");

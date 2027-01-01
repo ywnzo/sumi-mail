@@ -59,6 +59,14 @@ pub fn request_notifications() -> Result<()> {
     )
 }
 
+pub fn background_sync(active: bool) -> Result<()> {
+    invoke(
+        "backgroundSync",
+        json!({ "active": active }),
+        "Couldn’t change Android background sync.",
+    )
+}
+
 #[tauri::command]
 pub async fn background_android() -> Result<()> {
     invoke(
