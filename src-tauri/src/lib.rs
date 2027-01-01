@@ -31,7 +31,21 @@ use tauri::{Emitter, Manager, State};
 struct Mailbox {
     path: PathBuf,
     network: Arc<Mutex<()>>,
+    user_waiting: Arc<std::sync::atomic::AtomicUsize>,
     logo_wake: std::sync::mpsc::SyncSender<()>,
+}
+
+struct WaitingGuard(Arc<std::sync::atomic::AtomicUsize>);
+impl WaitingGuard {
+    fn new(counter: &Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        counter.fetch_add(1, std::sync::atomic::Ordering::Release);
+        Self(counter.clone())
+    }
+}
+impl Drop for WaitingGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Release);
+    }
 }
 
 impl Mailbox {
@@ -54,6 +68,7 @@ impl Mailbox {
     {
         let mailbox = self.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let _waiting = serial.then(|| WaitingGuard::new(&mailbox.user_waiting));
             let _guard = if serial {
                 Some(
                     mailbox
@@ -812,15 +827,34 @@ async fn sync_account(
     state: State<'_, Mailbox>,
     account: String,
 ) -> Result<()> {
+    let account_bg = account.clone();
     state
         .dispatch(true, move |db| {
             let account = store::get_account(db, &account)?;
-            let id = account.id.clone();
-            remote::refresh(db, &account, &remote::unlock(&account.id)?, || {
-                let _ = app.emit_to("main", "sumi-inbox-ready", &id);
-            })
+            remote::refresh_inbox(db, &account, &remote::unlock(&account.id)?)
         })
-        .await
+        .await?;
+    let mailbox = state.inner().clone();
+    std::thread::spawn(move || {
+        if mailbox
+            .user_waiting
+            .load(std::sync::atomic::Ordering::Acquire)
+            > 0
+        {
+            return;
+        }
+        let Ok(_guard) = mailbox.network.try_lock() else {
+            return;
+        };
+        let result = mailbox.open().and_then(|mut db| {
+            let account = store::get_account(&db, &account_bg)?;
+            remote::refresh_other_folders(&mut db, &account, &remote::unlock(&account.id)?)
+        });
+        if result.is_ok() {
+            let _ = app.emit_to("main", "sumi-folders-refreshed", &account_bg);
+        }
+    });
+    Ok(())
 }
 
 #[derive(serde::Serialize)]
@@ -1387,8 +1421,11 @@ fn inbox_monitor(mailbox: Mailbox, app: tauri::AppHandle) {
             .and_then(|db| store::accounts(&db))
             .unwrap_or_default();
         for account in accounts {
-            let Ok(_guard) = mailbox.network.lock() else {
-                return;
+            if mailbox.user_waiting.load(std::sync::atomic::Ordering::Acquire) > 0 {
+                break;
+            }
+            let Ok(_guard) = mailbox.network.try_lock() else {
+                break;
             };
             let result = mailbox.open().and_then(|mut db| {
                 let account = store::get_account(&db, &account.id)?;
@@ -1454,13 +1491,16 @@ fn backfill(mailbox: Mailbox) {
                 {
                     continue;
                 }
+                if mailbox.user_waiting.load(std::sync::atomic::Ordering::Acquire) > 0 {
+                    break;
+                }
                 let Ok(_guard) = mailbox.network.try_lock() else {
                     break;
                 };
                 let result = mailbox.open().and_then(|mut db| {
                     store::get_account(&db, &account.id)?;
                     let password = remote::unlock(&account.id)?;
-                    remote::load_older(&mut db, account, &password, folder, 8)
+                    remote::load_older(&mut db, account, &password, folder, 4)
                 });
                 match result {
                     Ok(page) if !page.more => {
@@ -1611,6 +1651,7 @@ pub fn run() {
                 logo_wake,
                 path,
                 network: Arc::new(Mutex::new(())),
+                user_waiting: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             };
             app.manage(mailbox.clone());
             #[cfg(target_os = "android")]

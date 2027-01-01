@@ -12,7 +12,8 @@ use mail_parser::{MessageParser, MimeHeaders};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 #[cfg(not(target_os = "android"))]
 type ImapStream = native_tls::TlsStream<TcpStream>;
@@ -22,6 +23,73 @@ type Session = imap::Session<ImapStream>;
 const WINDOW: u32 = 50;
 const MAX_MESSAGE: u32 = 16 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(12);
+const FOLDER_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+
+fn session_pool() -> &'static Mutex<HashMap<String, Session>> {
+    static POOL: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn folder_cache() -> &'static Mutex<HashMap<String, (Instant, BTreeMap<String, String>)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, BTreeMap<String, String>)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn invalidate_folder_cache(account_id: &str) {
+    if let Ok(mut cache) = folder_cache().lock() {
+        cache.remove(account_id);
+    }
+}
+
+fn cached_folder_names(session: &mut Session, account_id: &str) -> Result<BTreeMap<String, String>> {
+    if let Ok(cache) = folder_cache().lock() {
+        if let Some((expires, map)) = cache.get(account_id) {
+            if Instant::now() < *expires {
+                return Ok(map.clone());
+            }
+        }
+    }
+    let map = folder_names(session)?;
+    if let Ok(mut cache) = folder_cache().lock() {
+        cache.insert(account_id.to_owned(), (Instant::now() + FOLDER_CACHE_TTL, map.clone()));
+    }
+    Ok(map)
+}
+
+fn with_session<T>(
+    account: &Account,
+    password: &str,
+    mut op: impl FnMut(&mut Session) -> Result<T>,
+) -> Result<T> {
+    let pooled = session_pool()
+        .lock()
+        .ok()
+        .and_then(|mut pool| pool.remove(&account.id));
+    let had_pooled = pooled.is_some();
+    let mut session = match pooled {
+        Some(session) => session,
+        None => login(account, password)?,
+    };
+    match op(&mut session) {
+        Ok(value) => {
+            if let Ok(mut pool) = session_pool().lock() {
+                pool.insert(account.id.clone(), session);
+            }
+            Ok(value)
+        }
+        Err(_first_err) if had_pooled => {
+            drop(session);
+            let mut fresh = login(account, password)?;
+            let value = op(&mut fresh)?;
+            if let Ok(mut pool) = session_pool().lock() {
+                pool.insert(account.id.clone(), fresh);
+            }
+            Ok(value)
+        }
+        Err(err) => Err(err),
+    }
+}
 const IMAP_ERROR: &str =
     "The IMAP server couldn’t complete the request. Check the connection and try again.";
 
@@ -365,36 +433,104 @@ fn sync_folder(
             selected.exists.saturating_sub(WINDOW - 1).max(1),
             selected.exists
         );
-        let messages = session
-            .fetch(
-                sequence,
-                "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER])",
-            )
+        let mailbox_key = URL_SAFE_NO_PAD.encode(name);
+        let summary = session
+            .fetch(sequence, "(UID FLAGS)")
             .map_err(|_| IMAP_ERROR)?;
-        first_uid = messages.iter().filter_map(|item| item.uid).min();
-        let live: Vec<&Fetch> = messages
+        first_uid = summary.iter().filter_map(|item| item.uid).min();
+
+        let mut need_uids = Vec::new();
+        let mut flag_updates = Vec::new();
+        for item in summary
             .iter()
             .filter(|item| !item.flags().contains(&Flag::Deleted))
-            .collect();
-        let mut bodies = prefetch_bodies(db, session, account, folder, name, validity, &live);
-        for item in live {
+        {
             let Some(uid) = item.uid else { continue };
+            let unread = !item.flags().contains(&Flag::Seen);
+            let starred = item.flags().contains(&Flag::Flagged);
             if folder == "inbox" {
-                arrivals.push((uid, !item.flags().contains(&Flag::Seen)));
+                arrivals.push((uid, unread));
             }
-            let id = cache_fetch(
-                db,
-                session,
-                account,
-                folder,
-                name,
-                validity,
-                item,
-                uid,
-                bimi_receiver.as_deref(),
-                &mut bodies,
-            )?;
-            seen.insert(id);
+            let id = format!("{}:{folder}:{mailbox_key}:{validity}:{uid}", account.id);
+            let existing = store::message_and_remote(db, &id)
+                .ok()
+                .map(|(message, _)| message);
+            let up_to_date = existing.as_ref().is_some_and(|message| {
+                message.html_version == crate::mail_html::CACHE_VERSION
+                    && !(folder == "sent" && message.recipient_names.is_empty())
+            });
+            let needs_bimi = bimi_receiver.is_some()
+                && !db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM bimi_indicators WHERE id=?1)",
+                        [&id],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .unwrap_or(true);
+            if up_to_date && !needs_bimi {
+                let mut message = existing.expect("checked existing message");
+                if message.unread != unread || message.starred != starred {
+                    message.unread = unread;
+                    message.starred = starred;
+                    let remote = Remote {
+                        mailbox: name.into(),
+                        validity,
+                        uid,
+                    };
+                    flag_updates.push((id.clone(), store::encode(&message), store::encode(&remote)));
+                }
+                seen.insert(id);
+            } else {
+                need_uids.push(uid);
+            }
+        }
+
+        if !flag_updates.is_empty() {
+            let tx = db.transaction().map_err(store::db_error)?;
+            for (id, json, remote) in flag_updates {
+                tx.execute(
+                    "UPDATE messages SET json=?2, remote=?3 WHERE id=?1",
+                    params![id, json, remote],
+                )
+                .map_err(store::db_error)?;
+            }
+            tx.commit().map_err(store::db_error)?;
+        }
+
+        if !need_uids.is_empty() {
+            let uid_set = need_uids
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let messages = session
+                .uid_fetch(
+                    uid_set,
+                    "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER])",
+                )
+                .map_err(|_| IMAP_ERROR)?;
+            let live: Vec<&Fetch> = messages
+                .iter()
+                .filter(|item| !item.flags().contains(&Flag::Deleted))
+                .collect();
+            let mut bodies =
+                prefetch_bodies(db, session, account, folder, name, validity, &live);
+            for item in live {
+                let Some(uid) = item.uid else { continue };
+                let id = cache_fetch(
+                    db,
+                    session,
+                    account,
+                    folder,
+                    name,
+                    validity,
+                    item,
+                    uid,
+                    bimi_receiver.as_deref(),
+                    &mut bodies,
+                )?;
+                seen.insert(id);
+            }
         }
     }
     let tx = db.transaction().map_err(store::db_error)?;
@@ -446,8 +582,8 @@ fn prefetch_bodies(
     validity: u32,
     items: &[&Fetch],
 ) -> HashMap<u32, Vec<u8>> {
-    const BATCH_COUNT: usize = 12;
-    const BATCH_BYTES: u64 = 6 * 1024 * 1024;
+    const BATCH_COUNT: usize = 8;
+    const BATCH_BYTES: u64 = 3 * 1024 * 1024;
     let mailbox_key = URL_SAFE_NO_PAD.encode(name);
     let mut wanted = Vec::new();
     for item in items {
@@ -777,10 +913,23 @@ pub fn load_older(
 }
 
 pub fn refresh_inbox(db: &mut Connection, account: &Account, password: &str) -> Result<()> {
-    let mut session = login(account, password)?;
-    let result = sync_folder(db, &mut session, account, "inbox", "INBOX");
-    let _ = session.logout();
-    result
+    with_session(account, password, |session| {
+        sync_folder(db, session, account, "inbox", "INBOX")
+    })
+}
+
+pub fn refresh_other_folders(db: &mut Connection, account: &Account, password: &str) -> Result<()> {
+    with_session(account, password, |session| {
+        let mut folders = cached_folder_names(session, &account.id)?;
+        folders.remove("inbox");
+        for (folder, name) in folders {
+            if let Err(err) = sync_folder(db, session, account, &folder, &name) {
+                invalidate_folder_cache(&account.id);
+                return Err(err);
+            }
+        }
+        Ok(())
+    })
 }
 
 pub fn refresh(
@@ -789,20 +938,23 @@ pub fn refresh(
     password: &str,
     inbox_ready: impl FnOnce(),
 ) -> Result<()> {
-    let mut session = login(account, password)?;
-    let mut folders = folder_names(&mut session)?;
     let mut inbox_ready = Some(inbox_ready);
-    if let Some(name) = folders.remove("inbox") {
-        sync_folder(db, &mut session, account, "inbox", &name)?;
-        if let Some(ready) = inbox_ready.take() {
-            ready();
+    with_session(account, password, |session| {
+        let mut folders = cached_folder_names(session, &account.id)?;
+        if let Some(name) = folders.remove("inbox") {
+            sync_folder(db, session, account, "inbox", &name)?;
+            if let Some(ready) = inbox_ready.take() {
+                ready();
+            }
         }
-    }
-    for (folder, name) in folders {
-        sync_folder(db, &mut session, account, &folder, &name)?;
-    }
-    let _ = session.logout();
-    Ok(())
+        for (folder, name) in folders {
+            if let Err(err) = sync_folder(db, session, account, &folder, &name) {
+                invalidate_folder_cache(&account.id);
+                return Err(err);
+            }
+        }
+        Ok(())
+    })
 }
 
 pub fn update(
@@ -1151,9 +1303,9 @@ mod tests {
             )
         };
         let script = format!(
-            "{}{}* 1 FETCH (UID 42 FLAGS (\\Flagged) INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" RFC822.SIZE {} BODY[HEADER] {{{}}}\r\n{})\r\n{}* 1 FETCH (UID 42 BODY[]<0> {{{}}}\r\n{})\r\n{}{}",
-            ok(1, "LOGIN"), select(2, 9, 1), raw.len(), header.len(), header,
-            ok(3, "FETCH"), raw.len(), raw, ok(4, "FETCH"), select(5, 10, 0)
+            "{}{}* 1 FETCH (UID 42 FLAGS (\\Flagged))\r\n{}* 1 FETCH (UID 42 FLAGS (\\Flagged) INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" RFC822.SIZE {} BODY[HEADER] {{{}}}\r\n{})\r\n{}* 1 FETCH (UID 42 BODY[]<0> {{{}}}\r\n{})\r\n{}{}",
+            ok(1, "LOGIN"), select(2, 9, 1), ok(3, "FETCH"), raw.len(), header.len(), header,
+            ok(4, "FETCH"), raw.len(), raw, ok(5, "FETCH"), select(6, 10, 0)
         );
         let mut session = imap::Client::new(Transcript(Cursor::new(script.into_bytes()), None))
             .login("mailo", "fixture")

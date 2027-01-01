@@ -1307,7 +1307,14 @@ if (native) {
     if (payload === state.account.id) void reloadAvatars(payload).catch(() => {});
   }).catch(error => showToast(errorMessage(error)));
   window.__TAURI__.event.listen('sumi-inbox-ready', ({ payload }) => {
-    if (payload === state.account.id && state.folder === 'inbox') void reload().catch(() => {});
+    if (payload === state.account.id && state.folder === 'inbox' && !state.syncing.has(payload)) {
+      void reload().catch(() => {});
+    }
+  }).catch(error => showToast(errorMessage(error)));
+  window.__TAURI__.event.listen('sumi-folders-refreshed', ({ payload }) => {
+    if (payload === state.account.id && state.folder !== 'inbox' && !state.syncing.has(payload)) {
+      void reload().catch(() => {});
+    }
   }).catch(error => showToast(errorMessage(error)));
   window.__TAURI__.event.listen('sumi-inbox-refreshed', ({ payload }) => {
     if (payload === state.account.id && state.folder === 'inbox' && !state.syncing.has(payload)) {

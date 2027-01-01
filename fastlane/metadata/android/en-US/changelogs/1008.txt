@@ -1,0 +1,1 @@
+Much faster mailbox refresh: fetches only UIDs and flags for cached messages, reuses the IMAP connection, caches folder mappings, yields background backfill to manual refreshes, and clears the spinner as soon as the inbox finishes while other folders sync in the background.
